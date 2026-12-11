@@ -2,185 +2,217 @@ package com.blue.dualsub
 
 import android.Manifest
 import android.app.Activity
-import android.app.AlertDialog
-import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Color
-import android.os.Build
 import android.os.Bundle
-import android.os.Environment
-import android.os.storage.StorageManager
+import android.os.Handler
+import android.os.Looper
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
-import android.widget.ArrayAdapter
-import android.widget.LinearLayout
-import android.widget.ListView
-import android.widget.TextView
-import java.io.File
+import android.widget.FrameLayout
 
+/**
+ * Home shell: navigation rail + swappable content screens.
+ * Storage access, library scanning and playback launching live in Media.kt / PlayLauncher.kt.
+ */
 class MainActivity : Activity() {
 
-    private class Entry(val label: String, val file: File?, val kind: Int) // 0 = up, 1 = dir, 2 = video
+    lateinit var prefs: Prefs
+    private val handler = Handler(Looper.getMainLooper())
+    private lateinit var rail: Rail
+    private lateinit var content: FrameLayout
+    private lateinit var screens: List<Screen>
+    private var current = -1
+    private var switchRunnable: Runnable? = null
+    private var rootsKey = ""
+    private var resumed = false
 
-    private val videoExt = setOf("mkv", "mp4", "m4v", "avi", "mov", "webm", "ts", "m2ts", "wmv", "mpg", "mpeg")
-    private val subExt = setOf("srt", "vtt")
-
-    private lateinit var list: ListView
-    private lateinit var title: TextView
-    private lateinit var adapter: ArrayAdapter<String>
-    private var current: File? = null
-    private var entries: List<Entry> = emptyList()
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        val pad = (32 * resources.displayMetrics.density).toInt()
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(pad * 2, pad, pad * 2, pad)
-        }
-        title = TextView(this).apply {
-            textSize = 20f
-            setTextColor(Color.LTGRAY)
-            setPadding(0, 0, 0, pad / 2)
-        }
-        adapter = object : ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, ArrayList<String>()) {
-            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
-                val v = super.getView(position, convertView, parent) as TextView
-                v.textSize = 22f
-                return v
-            }
-        }
-        list = ListView(this).apply {
-            adapter = this@MainActivity.adapter
-            setOnItemClickListener { _, _, pos, _ -> onEntry(entries[pos]) }
-        }
-        root.addView(title)
-        root.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-        setContentView(root)
-
-        if (checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE), 1)
+    private val poll = object : Runnable {
+        override fun run() {
+            if (resumed) rescan(false)
+            handler.postDelayed(this, 4000)
         }
     }
 
-    override fun onResume() {
-        super.onResume()
-        refresh()
-        list.requestFocus()
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        prefs = Prefs(this)
+
+        val root = FrameLayout(this)
+        root.setBackgroundColor(Ui.BG)
+        root.clipChildren = false
+
+        content = FrameLayout(this)
+        content.clipChildren = false
+        root.addView(content, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH).apply { leftMargin = dp(88) })
+
+        screens = listOf(
+            HomeScreen(this),
+            VideosScreen(this),
+            FoldersScreen(this),
+            UsbScreen(this),
+            RecentScreen(this),
+            SettingsScreen(this)
+        )
+
+        rail = Rail(
+            this,
+            listOf(
+                R.drawable.ic_home to "Home",
+                R.drawable.ic_video to "Videos",
+                R.drawable.ic_folder to "Folders",
+                R.drawable.ic_usb to "USB Drives",
+                R.drawable.ic_history to "Recently Played",
+                R.drawable.ic_tune to "Settings"
+            ),
+            onFocused = { onRailFocus(it) },
+            onClick = { go(it) }
+        )
+        root.addView(rail, FrameLayout.LayoutParams(dp(88), Ui.MATCH))
+        setContentView(root)
+
+        window.decorView.viewTreeObserver.addOnGlobalFocusChangeListener { _, newFocus ->
+            rail.setExpanded(newFocus != null && inRail(newFocus))
+        }
+
+        select(0)
+        if (!hasStoragePermission()) requestStorage()
+        handler.postDelayed(poll, 1500)
+    }
+
+    // ---------- storage ----------
+
+    fun hasStoragePermission() =
+        checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+
+    fun requestStorage() {
+        requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE), 1)
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        refresh()
+        rescan(true)
+        screens.getOrNull(current)?.onShow()
+    }
+
+    fun rescan(force: Boolean) {
+        if (!hasStoragePermission()) return
+        val roots = Storage.list(this)
+        val key = roots.joinToString("|") { it.dir.path }
+        if (!force && key == rootsKey && Library.loaded) return
+        rootsKey = key
+        screens.forEach { it.onLibraryChanged() }
+        Library.scan(roots.map { it.dir }) { screens.forEach { it.onLibraryChanged() } }
+    }
+
+    // ---------- lifecycle ----------
+
+    override fun onResume() {
+        super.onResume()
+        resumed = true
+        rescan(false)
+        screens.getOrNull(current)?.onResume()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        resumed = false
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        handler.removeCallbacks(poll)
+    }
+
+    // ---------- navigation ----------
+
+    private fun onRailFocus(i: Int) {
+        switchRunnable?.let { handler.removeCallbacks(it) }
+        if (i == current) return
+        val r = Runnable { select(i) }
+        switchRunnable = r
+        handler.postDelayed(r, 140)
+    }
+
+    private fun select(i: Int) {
+        if (i == current) return
+        current = i
+        rail.setSelected(i)
+        val s = screens[i]
+        content.removeAllViews()
+        content.addView(s.root, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
+        s.root.alpha = 0f
+        s.root.animate().alpha(1f).setDuration(200).start()
+        s.onShow()
+    }
+
+    /** Switch section and move focus into it. */
+    fun go(i: Int) {
+        switchRunnable?.let { handler.removeCallbacks(it) }
+        select(i)
+        content.post { focusContent() }
+    }
+
+    fun openFolder(dir: java.io.File) {
+        switchRunnable?.let { handler.removeCallbacks(it) }
+        select(2)
+        (screens[2] as FoldersScreen).openDir(dir, true)
+    }
+
+    fun focusContent(): Boolean {
+        val list = ArrayList<View>()
+        screens[current].root.addFocusables(list, View.FOCUS_DOWN)
+        val v = list.firstOrNull { it.isShown && it.isFocusable }
+        return v?.requestFocus() ?: false
+    }
+
+    private fun railFocus() {
+        rail.itemView(current).requestFocus()
+    }
+
+    private fun inRail(v: View): Boolean {
+        var p: View? = v
+        while (p != null) {
+            if (p === rail) return true
+            p = p.parent as? View
+        }
+        return false
+    }
+
+    override fun dispatchKeyEvent(e: KeyEvent): Boolean {
+        if (e.action == KeyEvent.ACTION_DOWN) {
+            val f = currentFocus
+            if (f != null) {
+                if (e.keyCode == KeyEvent.KEYCODE_DPAD_LEFT && !inRail(f)) {
+                    val n = f.focusSearch(View.FOCUS_LEFT)
+                    if (n == null || inRail(n)) {
+                        railFocus()
+                        return true
+                    }
+                }
+                if (e.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && inRail(f)) {
+                    focusContent()
+                    return true
+                }
+            }
+        }
+        return super.dispatchKeyEvent(e)
     }
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (current != null) goUp() else super.onBackPressed()
-    }
-
-    private fun roots(): List<Pair<String, File>> {
-        val out = ArrayList<Pair<String, File>>()
-        val sm = getSystemService(StorageManager::class.java)
-        for (v in sm.storageVolumes) {
-            val dir: File? = if (Build.VERSION.SDK_INT >= 30) v.directory else null
-            if (dir != null && v.state == Environment.MEDIA_MOUNTED) out.add(v.getDescription(this) to dir)
-        }
-        if (out.isEmpty()) {
-            File("/storage").listFiles()?.filter { it.name != "self" && it.canRead() }?.forEach { out.add(it.name to it) }
-        }
-        return out
-    }
-
-    private fun goUp() {
-        val cur = current ?: return
-        val parent = cur.parentFile
-        current = if (parent == null || roots().any { it.second == cur }) null else parent
-        refresh()
-    }
-
-    private fun refresh() {
-        val cur = current
-        val es = ArrayList<Entry>()
-        if (checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
-            title.text = "Storage permission is needed. Allow it, or enable it in Settings > Apps > DualSub Player."
-        } else if (cur == null) {
-            title.text = "Select storage (plug in your USB stick)"
-            roots().forEach { es.add(Entry("[Storage] ${it.first}", it.second, 1)) }
-        } else {
-            title.text = cur.absolutePath
-            es.add(Entry(".. (up)", null, 0))
-            val kids = cur.listFiles()
-                ?.filter { !it.name.startsWith(".") }
-                ?.sortedWith(compareBy<File>({ !it.isDirectory }, { it.name.lowercase() }))
-                ?: emptyList()
-            for (f in kids) {
-                if (f.isDirectory) es.add(Entry("[DIR] ${f.name}", f, 1))
-                else if (f.extension.lowercase() in videoExt) es.add(Entry(f.name, f, 2))
-            }
-        }
-        entries = es
-        adapter.clear()
-        adapter.addAll(es.map { it.label })
-        adapter.notifyDataSetChanged()
-    }
-
-    private fun onEntry(e: Entry) {
-        when (e.kind) {
-            0 -> goUp()
-            1 -> { current = e.file; refresh(); list.setSelection(0) }
-            2 -> startVideo(e.file!!)
-        }
-    }
-
-    private fun matches(name: String, words: String) =
-        Regex("(^|[^a-z])($words)([^a-z]|$)").containsMatchIn(name.lowercase())
-
-    private fun startVideo(video: File) {
-        val dir = video.parentFile
-        val all = dir?.listFiles { f -> f.isFile && f.extension.lowercase() in subExt }
-            ?.sortedBy { it.name.lowercase() } ?: emptyList()
-        if (all.isEmpty()) {
-            launch(video, null, null)
+        val f = currentFocus
+        if (f != null && !inRail(f)) {
+            if (screens[current].onBack()) return
+            railFocus()
             return
         }
-        val base = video.nameWithoutExtension.lowercase()
-        val related = all.filter { it.name.lowercase().startsWith(base) }.ifEmpty { all }
-        val ordered = related + all.filter { it !in related }
-        val pl = related.firstOrNull { matches(it.nameWithoutExtension, "pl|pol|polish|polski") }
-        val en = related.firstOrNull { matches(it.nameWithoutExtension, "en|eng|english") }
-
-        if (pl != null && en != null) {
-            AlertDialog.Builder(this)
-                .setTitle(video.name)
-                .setMessage("Subtitle 1: ${pl.name}\nSubtitle 2: ${en.name}")
-                .setPositiveButton("Play") { _, _ -> launch(video, pl, en) }
-                .setNegativeButton("Choose subtitles") { _, _ -> manual(video, ordered) }
-                .show()
-        } else {
-            manual(video, ordered)
+        if (current != 0) {
+            switchRunnable?.let { handler.removeCallbacks(it) }
+            select(0)
+            railFocus()
+            return
         }
-    }
-
-    private fun manual(video: File, subs: List<File>) {
-        pick("Subtitle 1 (e.g. Polish)", subs) { s1 ->
-            pick("Subtitle 2 (e.g. English)", subs) { s2 -> launch(video, s1, s2) }
-        }
-    }
-
-    private fun pick(title: String, subs: List<File>, cb: (File?) -> Unit) {
-        val names = arrayOf("(none)") + subs.map { it.name }
-        AlertDialog.Builder(this)
-            .setTitle(title)
-            .setItems(names) { _, which -> cb(if (which == 0) null else subs[which - 1]) }
-            .show()
-    }
-
-    private fun launch(video: File, s1: File?, s2: File?) {
-        startActivity(Intent(this, PlayerActivity::class.java).apply {
-            putExtra("video", video.absolutePath)
-            putExtra("sub1", s1?.absolutePath)
-            putExtra("sub2", s2?.absolutePath)
-        })
+        super.onBackPressed()
     }
 }

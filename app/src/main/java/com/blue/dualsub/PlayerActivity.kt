@@ -214,6 +214,8 @@ class PlayerActivity : Activity() {
         val d = player.duration
         val p = player.currentPosition
         prefs.setResume(videoPath, if (d != C.TIME_UNSET && p > d - 30_000) 0L else p)
+        prefs.setLastPlayed(videoPath, System.currentTimeMillis())
+        if (d != C.TIME_UNSET && d > 0) Meta.setDuration(videoPath, d)
     }
 
     // ---------- remote control ----------

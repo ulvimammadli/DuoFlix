@@ -38,4 +38,26 @@ class Prefs(context: Context) {
 
     fun resume(path: String) = sp.getLong("resume:$path", 0L)
     fun setResume(path: String, ms: Long) = sp.edit().putLong("resume:$path", ms).apply()
+
+    // ----- library / browser (added for the new UI) -----
+
+    /** 0 = name, 1 = date, 2 = size */
+    fun sort() = sp.getInt("sort", 0)
+    fun setSort(v: Int) = sp.edit().putInt("sort", v).apply()
+
+    fun setLastPlayed(path: String, t: Long) = sp.edit().putLong("last:$path", t).apply()
+
+    /** Most recently played video paths, newest first. */
+    fun recent(limit: Int): List<String> =
+        sp.all.entries
+            .filter { it.key.startsWith("last:") }
+            .sortedByDescending { (it.value as? Long) ?: 0L }
+            .take(limit)
+            .map { it.key.removePrefix("last:") }
+
+    /** 0..1 watched fraction; 0 when unknown or not started. */
+    fun progress(path: String, durMs: Long): Float {
+        val p = resume(path)
+        return if (p > 0 && durMs > 0) (p.toFloat() / durMs).coerceIn(0f, 1f) else 0f
+    }
 }

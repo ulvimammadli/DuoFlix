@@ -37,6 +37,20 @@ object PlayLauncher {
         }
     }
 
+    /** Non-interactive subtitle guess for auto-advancing to another video (only its own subtitle files). */
+    fun guess(video: File): Pair<File?, File?> {
+        val dir = video.parentFile
+        val all = dir?.listFiles { f -> f.isFile && f.extension.lowercase() in Media.SUB_EXT }
+            ?.sortedBy { it.name.lowercase() } ?: emptyList()
+        val base = video.nameWithoutExtension.lowercase()
+        val related = all.filter { it.name.lowercase().startsWith(base) }
+        if (related.isEmpty()) return Pair(null, null)
+        val pl = related.firstOrNull { matches(it.nameWithoutExtension, "pl|pol|polish|polski") }
+        val en = related.firstOrNull { matches(it.nameWithoutExtension, "en|eng|english") }
+        if (pl == null && en == null) return Pair(related.getOrNull(0), related.getOrNull(1))
+        return Pair(pl, en)
+    }
+
     private fun manual(act: Activity, video: File, subs: List<File>) {
         pick(act, "Subtitle 1 (e.g. Polish)", subs) { s1 ->
             pick(act, "Subtitle 2 (e.g. English)", subs) { s2 -> launch(act, video, s1, s2) }

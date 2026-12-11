@@ -1,0 +1,237 @@
+package com.blue.dualsub
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+
+/** Round icon button with an optional caption, used in the player control bar. */
+class CtlButton(
+    ctx: Context,
+    iconRes: Int,
+    label: String,
+    big: Boolean = false,
+    badge: String? = null
+) : LinearLayout(ctx) {
+
+    private val icon: ImageView
+    private val labelTv: TextView
+    private val circle = FrameLayout(ctx)
+    private val idleBg = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0x26FFFFFF) }
+    private val focusBg = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Ui.FOCUS_BG) }
+    private val badgeTv: TextView?
+
+    init {
+        orientation = VERTICAL
+        gravity = Gravity.CENTER_HORIZONTAL
+        isFocusable = true
+        isClickable = true
+        clipChildren = false
+
+        val d = ctx.dp(if (big) 70 else 58)
+        val iconSize = ctx.dp(if (big) 38 else 30)
+        circle.background = idleBg
+        icon = Ui.icon(ctx, iconRes, Color.WHITE)
+        circle.addView(icon, FrameLayout.LayoutParams(iconSize, iconSize, Gravity.CENTER))
+        if (badge != null) {
+            badgeTv = Ui.label(ctx, badge, 10.5f, Color.WHITE, Ui.medium)
+            badgeTv.gravity = Gravity.CENTER
+            circle.addView(badgeTv, FrameLayout.LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.CENTER).apply { topMargin = ctx.dp(3) })
+        } else {
+            badgeTv = null
+        }
+        addView(circle, LayoutParams(d, d))
+
+        labelTv = Ui.label(ctx, label, 13f, Ui.TEXT2, Ui.medium)
+        labelTv.gravity = Gravity.CENTER
+        labelTv.maxLines = 1
+        labelTv.setPadding(0, ctx.dp(8), 0, 0)
+        labelTv.visibility = if (label.isEmpty()) View.GONE else View.VISIBLE
+        addView(labelTv, LayoutParams(ctx.dp(96), Ui.WRAP))
+
+        Ui.scaleOnFocus(this, 1.12f) { f ->
+            circle.background = if (f) focusBg else idleBg
+            val c = if (f) Ui.ON_FOCUS else Color.WHITE
+            icon.setColorFilter(c)
+            badgeTv?.setTextColor(c)
+            labelTv.setTextColor(if (f) Ui.TEXT else Ui.TEXT2)
+        }
+    }
+
+    fun setIcon(res: Int) = icon.setImageResource(res)
+
+    fun setLabel(s: String) {
+        labelTv.text = s
+        labelTv.visibility = if (s.isEmpty()) View.GONE else View.VISIBLE
+    }
+}
+
+/** Focusable seek bar. Left/Right scrub (accelerating while held), OK toggles play/pause. */
+class SeekBarView(ctx: Context) : View(ctx) {
+    var onScrub: ((Long) -> Unit)? = null
+    var onToggle: (() -> Unit)? = null
+
+    private var position = 0L
+    private var duration = 0L
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val rect = RectF()
+
+    init {
+        isFocusable = true
+        isClickable = true
+    }
+
+    fun set(pos: Long, dur: Long) {
+        if (pos != position || dur != duration) {
+            position = pos
+            duration = dur
+            invalidate()
+        }
+    }
+
+    override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
+        super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
+        invalidate()
+    }
+
+    private fun step(rep: Int): Long = when {
+        rep < 3 -> 10_000L
+        rep < 8 -> 30_000L
+        else -> 60_000L
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        when (keyCode) {
+            KeyEvent.KEYCODE_DPAD_LEFT -> { onScrub?.invoke(-step(event.repeatCount)); return true }
+            KeyEvent.KEYCODE_DPAD_RIGHT -> { onScrub?.invoke(step(event.repeatCount)); return true }
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                if (event.repeatCount == 0) onToggle?.invoke()
+                return true
+            }
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val focused = isFocused
+        val th = context.dp(if (focused) 8 else 5).toFloat()
+        val pad = context.dp(10).toFloat()
+        val cy = height / 2f
+        val l = pad
+        val r = width - pad
+        rect.set(l, cy - th / 2, r, cy + th / 2)
+        paint.color = 0x59FFFFFF
+        canvas.drawRoundRect(rect, th / 2, th / 2, paint)
+        val frac = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
+        rect.set(l, cy - th / 2, l + (r - l) * frac, cy + th / 2)
+        paint.color = Ui.ACCENT
+        canvas.drawRoundRect(rect, th / 2, th / 2, paint)
+        if (focused) {
+            paint.color = Color.WHITE
+            canvas.drawCircle(l + (r - l) * frac, cy, context.dp(10).toFloat(), paint)
+        }
+    }
+}
+
+/** Right-hand slide-in panel (speed, audio, and later the dual-subtitle settings). */
+class SidePanel(ctx: Context) : FrameLayout(ctx) {
+    private val panelW = ctx.dp(440)
+    private val card = LinearLayout(ctx)
+    private val titleTv = Ui.label(ctx, "", 26f, Ui.TEXT, Ui.medium)
+    private val body = ScrollView(ctx)
+    private var closing = false
+    var onClosed: (() -> Unit)? = null
+
+    val isOpen: Boolean get() = visibility == View.VISIBLE && !closing
+
+    init {
+        visibility = View.GONE
+        setBackgroundColor(0x80000000.toInt())
+        isClickable = true // swallow touches
+        card.orientation = LinearLayout.VERTICAL
+        val r = ctx.dp(20).toFloat()
+        card.background = GradientDrawable().apply {
+            setColor(0xF2121218.toInt())
+            cornerRadii = floatArrayOf(r, r, 0f, 0f, 0f, 0f, r, r)
+        }
+        card.setPadding(ctx.dp(32), ctx.dp(40), ctx.dp(24), ctx.dp(24))
+        card.addView(titleTv, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { bottomMargin = ctx.dp(18) })
+        body.isVerticalScrollBarEnabled = false
+        body.clipChildren = false
+        card.addView(body, LinearLayout.LayoutParams(Ui.MATCH, 0, 1f))
+        addView(card, LayoutParams(panelW, Ui.MATCH, Gravity.END))
+    }
+
+    fun show(title: String, content: View, focus: View?) {
+        titleTv.text = title
+        body.removeAllViews()
+        body.addView(content, FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
+        closing = false
+        animate().cancel()
+        alpha = 0f
+        card.translationX = panelW.toFloat() * 0.35f
+        visibility = View.VISIBLE
+        animate().alpha(1f).setDuration(200).start()
+        card.animate().translationX(0f).setDuration(220).start()
+        post { focus?.requestFocus() }
+    }
+
+    fun hide() {
+        if (!isOpen) return
+        closing = true
+        card.animate().translationX(panelW.toFloat() * 0.35f).setDuration(180).start()
+        animate().alpha(0f).setDuration(180).withEndAction {
+            if (closing) {
+                visibility = View.GONE
+                closing = false
+                onClosed?.invoke()
+            }
+        }.start()
+    }
+}
+
+/** Single-choice list rows for a [SidePanel]. Returns the content view and the row to focus first. */
+fun choiceRows(ctx: Context, labels: List<String>, selected: Int, onPick: (Int) -> Unit): Pair<View, View?> {
+    val col = LinearLayout(ctx)
+    col.orientation = LinearLayout.VERTICAL
+    col.clipChildren = false
+    var focusRow: View? = null
+    val r = ctx.dp(12).toFloat()
+    for ((i, text) in labels.withIndex()) {
+        val row = LinearLayout(ctx)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.gravity = Gravity.CENTER_VERTICAL
+        row.setPadding(ctx.dp(20), 0, ctx.dp(20), 0)
+        row.isClickable = true
+        val t = Ui.label(ctx, text, 20f, Ui.TEXT, Ui.medium)
+        t.maxLines = 1
+        t.ellipsize = android.text.TextUtils.TruncateAt.END
+        row.addView(t, LinearLayout.LayoutParams(0, Ui.WRAP, 1f))
+        val check = Ui.icon(ctx, R.drawable.ic_check, Ui.TEXT)
+        check.visibility = if (i == selected) View.VISIBLE else View.INVISIBLE
+        row.addView(check, LinearLayout.LayoutParams(ctx.dp(26), ctx.dp(26)))
+        val bg = Ui.rounded(Ui.FOCUS_BG, r)
+        Ui.scaleOnFocus(row, 1.0f) { f ->
+            row.background = if (f) bg else null
+            t.setTextColor(if (f) Ui.ON_FOCUS else if (i == selected) Ui.TEXT else Ui.TEXT2)
+            check.setColorFilter(if (f) Ui.ON_FOCUS else Ui.TEXT)
+        }
+        t.setTextColor(if (i == selected) Ui.TEXT else Ui.TEXT2)
+        row.setOnClickListener { onPick(i) }
+        col.addView(row, LinearLayout.LayoutParams(Ui.MATCH, ctx.dp(60)).apply { bottomMargin = ctx.dp(4) })
+        if (i == selected || (focusRow == null && selected < 0)) focusRow = row
+    }
+    if (focusRow == null && col.childCount > 0) focusRow = col.getChildAt(0)
+    return Pair(col, focusRow)
+}

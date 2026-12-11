@@ -8,12 +8,18 @@ Plays video from a USB stick and draws two subtitle files at once (e.g. Polish +
 - Video grid with thumbnails generated from the files, duration and watch progress
 - Folder browser with breadcrumb, sort by name/date/size, subtitle files shown next to videos
 
+## Version 1.2 (Phase 2: Netflix-style player)
+- Overlay with gradient bars that fades in and auto-hides; title and "Ends at" time on top
+- Seek bar with elapsed and remaining time; play/pause, -10 s, +10 s, previous/next video in the folder
+- Speed and audio-track side panels; Subtitles button opens the subtitle settings
+- Subtitles lift out of the way while the controls are visible; next video starts automatically
+
 ## Player remote
-- OK / Play-Pause: pause / resume
-- Left / Right: seek 10 s (hold = 60 s)
-- Up (or Menu): settings
-- Down: show time
-- Back: leave player
+- OK: pause / resume and show controls
+- Left / Right: show controls and scrub (hold = faster)
+- Up / Down: show controls, then move between seek bar and buttons
+- Menu: subtitle settings
+- Back: close panel, then hide controls, then leave player
 
 Subtitle formats: .srt and .vtt (UTF-8, Windows-1250 and ISO-8859-2 detected automatically).
 

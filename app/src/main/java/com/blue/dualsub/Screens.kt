@@ -618,7 +618,7 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
                 Toast.makeText(act, "Thumbnail cache cleared", Toast.LENGTH_SHORT).show()
             }
         })
-        val about = Ui.label(act, "DualSub Player 1.1", 15f, Ui.TEXT3)
+        val about = Ui.label(act, "DualSub Player 1.2", 15f, Ui.TEXT3)
         about.setPadding(0, act.dp(36), 0, 0)
         col.addView(about)
     }

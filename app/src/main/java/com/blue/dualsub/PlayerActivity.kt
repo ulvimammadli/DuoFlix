@@ -194,7 +194,7 @@ class PlayerActivity : Activity() {
         nextBtn.visibility = if (plIndex >= 0 && plIndex < playlist.size - 1) View.VISIBLE else View.GONE
         audioBtn.visibility = View.GONE
 
-        player.setMediaItem(MediaItem.fromUri(Uri.fromFile(File(path))), prefs.resume(path))
+        player.setMediaItem(MediaItem.fromUri(Uri.fromFile(File(path))), if (prefs.resumeOn()) prefs.resume(path) else 0L)
         player.prepare()
         player.playWhenReady = true
 
@@ -206,14 +206,14 @@ class PlayerActivity : Activity() {
         if (i !in playlist.indices || i == plIndex) return
         saveResume()
         val f = playlist[i]
-        val (s1, s2) = PlayLauncher.guess(f)
+        val (s1, s2) = PlayLauncher.guess(this, f)
         startVideo(f.absolutePath, s1?.absolutePath, s2?.absolutePath)
         showControls(null)
     }
 
     private fun onEnded() {
         saveResume()
-        if (plIndex >= 0 && plIndex < playlist.size - 1) playIndex(plIndex + 1) else showControls(null)
+        if (prefs.autoNext() && plIndex >= 0 && plIndex < playlist.size - 1) playIndex(plIndex + 1) else showControls(null)
     }
 
     private fun togglePlay() {
@@ -378,9 +378,12 @@ class PlayerActivity : Activity() {
         audioBtn = CtlButton(this, R.drawable.ic_audio, "Audio")
         subBtn = CtlButton(this, R.drawable.ic_subtitles, "Subtitles")
 
+        seek.baseStep = seekMs()
+        rewBtn.setBadge(prefs.seekStep().toString())
+        fwdBtn.setBadge(prefs.seekStep().toString())
         playBtn.setOnClickListener { togglePlay(); scheduleHide() }
-        rewBtn.setOnClickListener { scrub(-10_000L) }
-        fwdBtn.setOnClickListener { scrub(10_000L) }
+        rewBtn.setOnClickListener { scrub(-seekMs()) }
+        fwdBtn.setOnClickListener { scrub(seekMs()) }
         prevBtn.setOnClickListener { playIndex(plIndex - 1) }
         nextBtn.setOnClickListener { playIndex(plIndex + 1) }
         speedBtn.setOnClickListener { openSpeedPanel(speedBtn) }
@@ -403,9 +406,11 @@ class PlayerActivity : Activity() {
         if (player.playWhenReady && !panel.isOpen && pendingPos < 0) hideControls() else scheduleHide()
     }
 
+    private fun seekMs() = prefs.seekStep() * 1000L
+
     private fun scheduleHide() {
         handler.removeCallbacks(hideRunnable)
-        handler.postDelayed(hideRunnable, 4500)
+        handler.postDelayed(hideRunnable, prefs.hideSecs() * 1000L)
     }
 
     private fun showControls(focus: View?) {
@@ -608,8 +613,8 @@ class PlayerActivity : Activity() {
             }
             KeyEvent.KEYCODE_MEDIA_PLAY -> { if (down) { player.playWhenReady = true; showControls(null) }; return true }
             KeyEvent.KEYCODE_MEDIA_PAUSE -> { if (down) { player.playWhenReady = false; showControls(null) }; return true }
-            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { if (down) { showControls(null); scrub(10_000L) }; return true }
-            KeyEvent.KEYCODE_MEDIA_REWIND -> { if (down) { showControls(null); scrub(-10_000L) }; return true }
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { if (down) { showControls(null); scrub(seekMs()) }; return true }
+            KeyEvent.KEYCODE_MEDIA_REWIND -> { if (down) { showControls(null); scrub(-seekMs()) }; return true }
             KeyEvent.KEYCODE_MEDIA_NEXT -> { if (down && rep == 0) playIndex(plIndex + 1); return true }
             KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { if (down && rep == 0) playIndex(plIndex - 1); return true }
             KeyEvent.KEYCODE_MENU -> { if (down && rep == 0) openSubtitlePanel(); return true }
@@ -625,8 +630,8 @@ class PlayerActivity : Activity() {
                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
                     if (rep == 0) { togglePlay(); showControls(playBtn) }
                 }
-                KeyEvent.KEYCODE_DPAD_LEFT -> { showControls(seek); scrub(-10_000L) }
-                KeyEvent.KEYCODE_DPAD_RIGHT -> { showControls(seek); scrub(10_000L) }
+                KeyEvent.KEYCODE_DPAD_LEFT -> { showControls(seek); scrub(-seekMs()) }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> { showControls(seek); scrub(seekMs()) }
                 else -> showControls(playBtn)
             }
             return true

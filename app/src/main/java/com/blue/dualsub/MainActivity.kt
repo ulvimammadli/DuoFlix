@@ -75,7 +75,9 @@ class MainActivity : Activity() {
             rail.setExpanded(newFocus != null && inRail(newFocus))
         }
 
-        select(0)
+        val start = (savedInstanceState?.getInt("section") ?: 0).coerceIn(0, screens.size - 1)
+        select(start)
+        if (savedInstanceState != null) content.post { focusContent() }
         if (!hasStoragePermission()) requestStorage()
         handler.postDelayed(poll, 1500)
     }
@@ -97,12 +99,17 @@ class MainActivity : Activity() {
 
     fun rescan(force: Boolean) {
         if (!hasStoragePermission()) return
-        val roots = Storage.list(this)
+        val roots = Storage.list(this).filter { it.removable || prefs.scanInternal() }
         val key = roots.joinToString("|") { it.dir.path }
         if (!force && key == rootsKey && Library.loaded) return
         rootsKey = key
         screens.forEach { it.onLibraryChanged() }
         Library.scan(roots.map { it.dir }) { screens.forEach { it.onLibraryChanged() } }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt("section", current)
     }
 
     // ---------- lifecycle ----------

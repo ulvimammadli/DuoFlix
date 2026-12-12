@@ -24,7 +24,16 @@ object Ui {
     val TEXT = 0xFFF2F2F5.toInt()
     val TEXT2 = 0xFFA3A3AE.toInt()
     val TEXT3 = 0xFF6E6E7A.toInt()
-    val ACCENT = 0xFFE5484D.toInt()
+    /** Set from preferences at start-up (see App); changing it needs the screens to be rebuilt. */
+    var ACCENT = 0xFFE5484D.toInt()
+    val ACCENTS: List<Pair<String, Int>> = listOf(
+        "Red" to 0xFFE5484D.toInt(),
+        "Blue" to 0xFF3E8BFF.toInt(),
+        "Green" to 0xFF2EBD85.toInt(),
+        "Orange" to 0xFFF59E0B.toInt(),
+        "Purple" to 0xFF9B6BFF.toInt(),
+        "Pink" to 0xFFF0508C.toInt()
+    )
     val FOCUS_BG = 0xFFF2F2F5.toInt()
     val ON_FOCUS = 0xFF101014.toInt()
     val GLASS = 0x33FFFFFF

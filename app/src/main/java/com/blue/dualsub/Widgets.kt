@@ -115,6 +115,7 @@ class VideoCardAdapter(
         h.placeholder.visibility = View.VISIBLE
         h.root.setOnClickListener { onOpen(item) }
         bindMeta(h, item)
+        if (!prefs.thumbs()) return
         Thumbs.load(item, cardW) { bmp ->
             if (h.thumb.tag == item.path) {
                 if (bmp != null) {

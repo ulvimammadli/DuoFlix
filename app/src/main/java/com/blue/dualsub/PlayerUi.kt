@@ -71,6 +71,10 @@ class CtlButton(
 
     fun setIcon(res: Int) = icon.setImageResource(res)
 
+    fun setBadge(s: String) {
+        badgeTv?.text = s
+    }
+
     fun setLabel(s: String) {
         labelTv.text = s
         labelTv.visibility = if (s.isEmpty()) View.GONE else View.VISIBLE
@@ -81,6 +85,7 @@ class CtlButton(
 class SeekBarView(ctx: Context) : View(ctx) {
     var onScrub: ((Long) -> Unit)? = null
     var onToggle: (() -> Unit)? = null
+    var baseStep = 10_000L
 
     private var position = 0L
     private var duration = 0L
@@ -106,9 +111,9 @@ class SeekBarView(ctx: Context) : View(ctx) {
     }
 
     private fun step(rep: Int): Long = when {
-        rep < 3 -> 10_000L
-        rep < 8 -> 30_000L
-        else -> 60_000L
+        rep < 3 -> baseStep
+        rep < 8 -> baseStep * 3
+        else -> baseStep * 6
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {

@@ -36,7 +36,7 @@ class HomeScreen(act: MainActivity) : Screen(act) {
     private val scroll = ScrollView(act)
     private val column = LinearLayout(act)
     private val hero = FrameLayout(act)
-    private val rowCardW = act.dp(230)
+    private val rowCardW = act.dp(listOf(200, 230, 270)[act.prefs.cardSize().coerceIn(0, 2)])
     private val continueAdapter = VideoCardAdapter(act, rowCardW, act.prefs) { PlayLauncher.play(act, File(it.path)) }
     private val addedAdapter = VideoCardAdapter(act, rowCardW, act.prefs) { PlayLauncher.play(act, File(it.path)) }
     private val continueSection: LinearLayout
@@ -149,7 +149,7 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         img.scaleType = ImageView.ScaleType.CENTER_CROP
         img.alpha = 0f
         hero.addView(img, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
-        if (item != null) {
+        if (item != null && act.prefs.thumbs()) {
             Thumbs.load(item, 1280) { bmp ->
                 if (bmp != null && img.isAttachedToWindow) {
                     img.setImageBitmap(bmp)
@@ -236,7 +236,8 @@ object Grid {
         val dm = ctx.resources.displayMetrics
         val widthDp = dm.widthPixels / dm.density
         val availDp = widthDp - 88f - 64f
-        val spans = maxOf(minSpans, (availDp / 196f).toInt())
+        val minCard = listOf(168f, 196f, 232f)[Prefs(ctx).cardSize().coerceIn(0, 2)]
+        val spans = maxOf(minSpans, (availDp / minCard).toInt())
         val cardDp = availDp / spans - 16f
         return Pair(spans, (cardDp * dm.density).toInt())
     }
@@ -454,7 +455,7 @@ class FoldersScreen(act: MainActivity) : Screen(act) {
 
     private fun buildRows(d: File): List<Row> {
         val kids = d.listFiles()?.filter { !it.name.startsWith(".") } ?: emptyList()
-        val subs = kids.filter { it.isFile && Media.isSub(it) }
+        val subs = if (act.prefs.showSubs()) kids.filter { it.isFile && Media.isSub(it) } else emptyList()
         val used = HashSet<File>()
         val rows = ArrayList<Row>()
         for (f in kids) {
@@ -579,60 +580,5 @@ class UsbScreen(act: MainActivity) : Screen(act) {
         col.addView(Ui.label(act, "USB drives", 32f, Ui.TEXT, Ui.light).apply { setPadding(act.dp(8), 0, 0, act.dp(12)) })
         for (s in usb) col.addView(Cards.storage(act, s, act.dp(560)) { act.openFolder(s.dir) })
         empty.visibility = if (usb.isEmpty()) View.VISIBLE else View.GONE
-    }
-}
-
-// ---------------------------------------------------------------------------------------------
-// Settings (minimal in Phase 1; full settings arrive in Phase 4)
-// ---------------------------------------------------------------------------------------------
-
-class SettingsScreen(act: MainActivity) : Screen(act) {
-    private val scroll = ScrollView(act)
-    private val col = LinearLayout(act)
-    private val permStatus = Ui.label(act, "", 16f, Ui.TEXT2)
-
-    override val root: View get() = scroll
-
-    init {
-        scroll.clipChildren = false
-        scroll.isVerticalScrollBarEnabled = false
-        col.orientation = LinearLayout.VERTICAL
-        col.clipChildren = false
-        col.setPadding(act.dp(56), act.dp(32), act.dp(56), act.dp(40))
-        scroll.addView(col, FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
-
-        col.addView(Ui.label(act, "Settings", 32f, Ui.TEXT, Ui.light))
-
-        block("Storage permission", permStatus, Ui.pill(act, "Grant access", false).apply {
-            setOnClickListener { act.requestStorage() }
-        })
-        block("Library", Ui.label(act, "Scan all storage again for videos.", 16f, Ui.TEXT2), Ui.pill(act, "Rescan storage", false).apply {
-            setOnClickListener {
-                act.rescan(true)
-                Toast.makeText(act, "Scanning…", Toast.LENGTH_SHORT).show()
-            }
-        })
-        block("Thumbnails", Ui.label(act, "Preview images are generated from your videos and cached.", 16f, Ui.TEXT2), Ui.pill(act, "Clear thumbnail cache", false).apply {
-            setOnClickListener {
-                Thumbs.clear()
-                Toast.makeText(act, "Thumbnail cache cleared", Toast.LENGTH_SHORT).show()
-            }
-        })
-        val about = Ui.label(act, "DualSub Player 1.3", 15f, Ui.TEXT3)
-        about.setPadding(0, act.dp(36), 0, 0)
-        col.addView(about)
-    }
-
-    private fun block(title: String, info: TextView, button: View) {
-        val t = Ui.label(act, title, 20f, Ui.TEXT, Ui.medium)
-        t.setPadding(0, act.dp(30), 0, act.dp(6))
-        col.addView(t)
-        col.addView(info)
-        col.addView(button, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { topMargin = act.dp(14) })
-    }
-
-    override fun onShow() {
-        permStatus.text = if (act.hasStoragePermission()) "Granted. USB drives and internal storage can be read."
-        else "Not granted. Videos cannot be found until you allow access."
     }
 }

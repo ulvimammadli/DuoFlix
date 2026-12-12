@@ -79,4 +79,58 @@ class Prefs(context: Context) {
         for (i in 0..1) for (k in listOf("en", "pos", "size", "color", "y", "bg")) e.remove(k + i)
         e.remove("s1above").remove("bg").apply()
     }
+
+    // ----- global settings (Phase 4) -----
+
+    fun resumeOn() = sp.getBoolean("resume_on", true)
+    fun setResumeOn(v: Boolean) = sp.edit().putBoolean("resume_on", v).apply()
+
+    fun autoNext() = sp.getBoolean("autonext", true)
+    fun setAutoNext(v: Boolean) = sp.edit().putBoolean("autonext", v).apply()
+
+    /** Seek step in seconds for the +/- buttons and the remote. */
+    fun seekStep() = sp.getInt("seekstep", 10)
+    fun setSeekStep(v: Int) = sp.edit().putInt("seekstep", v).apply()
+
+    /** Seconds before the player controls fade out. */
+    fun hideSecs() = sp.getInt("hidesecs", 5)
+    fun setHideSecs(v: Int) = sp.edit().putInt("hidesecs", v).apply()
+
+    /** Index into [Langs.ALL] for the preferred primary (0) / secondary (1) subtitle language. */
+    fun lang(slot: Int) = sp.getInt("lang$slot", if (slot == 0) 0 else 1)
+    fun setLang(slot: Int, v: Int) = sp.edit().putInt("lang$slot", v).apply()
+
+    fun accent() = sp.getInt("accent", 0)
+    fun setAccent(v: Int) = sp.edit().putInt("accent", v).apply()
+
+    /** 0 = small, 1 = medium, 2 = large posters */
+    fun cardSize() = sp.getInt("cardsize", 1)
+    fun setCardSize(v: Int) = sp.edit().putInt("cardsize", v).apply()
+
+    fun thumbs() = sp.getBoolean("thumbs", true)
+    fun setThumbs(v: Boolean) = sp.edit().putBoolean("thumbs", v).apply()
+
+    fun showSubs() = sp.getBoolean("showsubs", true)
+    fun setShowSubs(v: Boolean) = sp.edit().putBoolean("showsubs", v).apply()
+
+    fun scanInternal() = sp.getBoolean("scaninternal", true)
+    fun setScanInternal(v: Boolean) = sp.edit().putBoolean("scaninternal", v).apply()
+}
+
+/** Languages used to auto-pick subtitle files by name (e.g. movie.pl.srt). */
+object Langs {
+    val ALL: List<Pair<String, String>> = listOf(
+        "Polish" to "pl|pol|polish|polski",
+        "English" to "en|eng|english",
+        "German" to "de|ger|deu|german|deutsch",
+        "French" to "fr|fre|fra|french",
+        "Spanish" to "es|spa|spanish",
+        "Italian" to "it|ita|italian",
+        "Russian" to "ru|rus|russian",
+        "Czech" to "cs|cze|ces|czech",
+        "Ukrainian" to "uk|ukr|ukrainian"
+    )
+
+    fun name(i: Int) = ALL[i.coerceIn(0, ALL.size - 1)].first
+    fun pattern(i: Int) = ALL[i.coerceIn(0, ALL.size - 1)].second
 }

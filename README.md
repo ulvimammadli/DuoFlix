@@ -21,6 +21,15 @@ Plays video from a USB stick and draws two subtitle files at once (e.g. Polish +
 - Auto-sync: finds the offset and frame-rate difference between the two files and pairs lines so matching
   dialogue appears and disappears together (SubtitleAligner.kt)
 
+## Version 1.4 (Phase 4: settings)
+- Two-pane settings: Playback, Subtitles, Appearance, File browser, Storage, About
+- Playback: resume, auto-play next, seek step (5-30 s), control auto-hide time
+- Subtitles: preferred primary/secondary language (used to auto-pick files), auto-sync, overlap order,
+  and the full style (size, color, background, vertical position) for both subtitles - applied to every video
+- Appearance: accent color, poster size, thumbnails on/off
+- File browser: default sort, show subtitle files, include internal storage in the library, rescan, clear cache
+- Storage: permission status, grant button, app settings shortcut, detected drives
+
 ## Player remote
 - OK: pause / resume and show controls
 - Left / Right: show controls and scrub (hold = faster)

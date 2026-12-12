@@ -3,7 +3,13 @@ package com.blue.dualsub
 import android.Manifest
 import android.app.Activity
 import android.content.pm.PackageManager
+import android.app.AlertDialog
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.provider.Settings
 import android.os.Handler
 import android.os.Looper
 import android.view.KeyEvent
@@ -84,11 +90,43 @@ class MainActivity : Activity() {
 
     // ---------- storage ----------
 
-    fun hasStoragePermission() =
-        checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+    /** Android 11+ needs "All files access" to read USB drives and subtitle files by path. */
+    fun hasStoragePermission(): Boolean =
+        if (Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager()
+        else checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
 
     fun requestStorage() {
-        requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE), 1)
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")))
+                return
+            } catch (e: Exception) {
+                // try the general page next
+            }
+            try {
+                startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                return
+            } catch (e: Exception) {
+                // this TV has no such settings page
+            }
+            showAccessHelp()
+        } else {
+            requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE), 1)
+        }
+    }
+
+    private fun showAccessHelp() {
+        AlertDialog.Builder(this)
+            .setTitle("Allow access to files")
+            .setMessage(
+                "This TV does not offer the \"All files access\" screen, so it has to be granted once from a computer.\n\n" +
+                    "1. Turn on Developer options and network debugging on the TV.\n" +
+                    "2. Connect with: adb connect <TV address>\n" +
+                    "3. Run:\nadb shell appops set $packageName MANAGE_EXTERNAL_STORAGE allow\n\n" +
+                    "Then reopen Duoflix."
+            )
+            .setPositiveButton("OK", null)
+            .show()
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
@@ -167,6 +205,8 @@ class MainActivity : Activity() {
     }
 
     fun focusContent(): Boolean {
+        val pref = screens[current].preferredFocus()
+        if (pref != null && pref.requestFocus()) return true
         val list = ArrayList<View>()
         screens[current].root.addFocusables(list, View.FOCUS_DOWN)
         val v = list.firstOrNull { it.isShown && it.isFocusable }
@@ -187,7 +227,7 @@ class MainActivity : Activity() {
     }
 
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
-        if (e.action == KeyEvent.ACTION_DOWN) {
+        if (e.action == KeyEvent.ACTION_DOWN && !screens[current].isModal()) {
             val f = currentFocus
             if (f != null) {
                 if (e.keyCode == KeyEvent.KEYCODE_DPAD_LEFT && !inRail(f)) {

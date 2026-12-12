@@ -21,6 +21,15 @@ Plays video from a USB stick and draws two subtitle files at once (e.g. Polish +
 - Auto-sync: finds the offset and frame-rate difference between the two files and pairs lines so matching
   dialogue appears and disappears together (SubtitleAligner.kt)
 
+## Version 1.6
+- Targets the current Android version (API 34), so the "built for an older version of Android" warning is gone
+- File access now uses "All files access". If your TV has no settings page for it, grant it once from a computer:
+  `adb shell appops set com.blue.dualsub MANAGE_EXTERNAL_STORAGE allow`
+- Settings: OK opens a list to choose from; Left goes back to the section list without changing anything;
+  after a change you stay on the same setting
+- Subtitles are detected automatically (file name, Subs/Subtitles/Napisy folders, and the language of the text
+  for Polish/English); the play screen lets you change either one
+
 ## Version 1.5 (test feedback)
 - Renamed to Duoflix with the new logo (launcher icon and TV banner)
 - Each subtitle owns a fixed two-line slot: when one disappears the other no longer moves

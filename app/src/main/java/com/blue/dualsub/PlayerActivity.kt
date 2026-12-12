@@ -207,11 +207,9 @@ class PlayerActivity : Activity() {
         saveResume()
         val f = playlist[i]
         val saved = prefs.savedSubs(f.absolutePath)
-        val (s1, s2) = if (saved != null) {
-            Pair(saved.first?.let { File(it) }?.takeIf { it.exists() }, saved.second?.let { File(it) }?.takeIf { it.exists() })
-        } else {
-            PlayLauncher.guess(this, f)
-        }
+        val savedA = saved?.first?.let { File(it) }?.takeIf { it.exists() }
+        val savedB = saved?.second?.let { File(it) }?.takeIf { it.exists() }
+        val (s1, s2) = if (savedA != null || savedB != null) Pair(savedA, savedB) else PlayLauncher.guess(this, f)
         startVideo(f.absolutePath, s1?.absolutePath, s2?.absolutePath)
         showControls(null)
     }
@@ -684,8 +682,7 @@ class PlayerActivity : Activity() {
         override fun setOffset(i: Int, ms: Long) { offsets[i] = ms }
 
         override fun subtitleFiles(): List<File> {
-            val dir = File(videoPath).parentFile
-            return dir?.listFiles { f -> f.isFile && Media.isSub(f) }?.sortedBy { it.name.lowercase() } ?: emptyList()
+            return PlayLauncher.candidates(File(videoPath))
         }
 
         override fun setTrackFile(i: Int, f: File?) {

@@ -142,5 +142,12 @@ object Langs {
     )
 
     fun name(i: Int) = ALL[i.coerceIn(0, ALL.size - 1)].first
+
+    /** ISO code for languages whose subtitle text can be recognised by content (see [SubLang]). */
+    fun iso(i: Int): String? = when (name(i)) {
+        "Polish" -> "pl"
+        "English" -> "en"
+        else -> null
+    }
     fun pattern(i: Int) = ALL[i.coerceIn(0, ALL.size - 1)].second
 }

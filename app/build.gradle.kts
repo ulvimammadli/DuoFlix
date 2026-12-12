@@ -10,10 +10,10 @@ android {
     defaultConfig {
         applicationId = "com.blue.dualsub"
         minSdk = 29
-        // targetSdk 29 + requestLegacyExternalStorage = plain file access to USB sticks
-        targetSdk = 29
-        versionCode = 6
-        versionName = "1.5"
+        // Current Android target. USB/internal file access uses "All files access" (MANAGE_EXTERNAL_STORAGE).
+        targetSdk = 34
+        versionCode = 7
+        versionName = "1.6"
     }
 
     signingConfigs {

@@ -3,34 +3,46 @@ package com.blue.dualsub
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
-import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 
+/** Remembers where the user was so that rebuilding the screen (e.g. after a theme change) keeps the place. */
+object SettingsState {
+    var section = 0
+    var row = -1
+}
+
 /**
- * Two-pane settings: sections on the left, rows on the right.
- * Left/Right change a row's value, OK activates it, Back returns to the section list.
+ * Two-pane settings: sections on the left, settings on the right.
+ * OK on a setting opens a list to choose from; Left goes back to the section list (nothing changes by
+ * pressing arrows); Back closes the list, then returns to the section list.
  * Everything is stored in [Prefs] and applies to all future videos.
  */
 class SettingsScreen(act: MainActivity) : Screen(act) {
-    private val frame = LinearLayout(act)
+    private val frame = FrameLayout(act)
+    private val body = LinearLayout(act)
     private val navCol = LinearLayout(act)
     private val scroll = ScrollView(act)
     private val rows = LinearLayout(act)
     private val navViews = ArrayList<TextView>()
+    private val refreshers = ArrayList<() -> Unit>()
+    private val panel = SidePanel(act)
     private val sections = listOf("Playback", "Subtitles", "Appearance", "File browser", "Storage", "About")
-    private var sel = 0
+    private var sel = SettingsState.section.coerceIn(0, 5)
     private var focusedNav = -1
+    private var opener: View? = null
     private val prefs get() = act.prefs
 
     override val root: View get() = frame
 
     init {
-        frame.orientation = LinearLayout.HORIZONTAL
-        frame.clipChildren = false
+        body.orientation = LinearLayout.HORIZONTAL
+        body.clipChildren = false
 
         navCol.orientation = LinearLayout.VERTICAL
         navCol.setPadding(act.dp(48), act.dp(32), act.dp(8), act.dp(24))
@@ -49,7 +61,7 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
             navViews.add(t)
             navCol.addView(t, LinearLayout.LayoutParams(act.dp(250), Ui.WRAP).apply { bottomMargin = act.dp(4) })
         }
-        frame.addView(navCol, LinearLayout.LayoutParams(act.dp(310), Ui.MATCH))
+        body.addView(navCol, LinearLayout.LayoutParams(act.dp(310), Ui.MATCH))
 
         scroll.isVerticalScrollBarEnabled = false
         scroll.clipChildren = false
@@ -57,14 +69,27 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
         scroll.setPadding(act.dp(8), act.dp(96), act.dp(48), act.dp(32))
         rows.orientation = LinearLayout.VERTICAL
         rows.clipChildren = false
-        scroll.addView(rows, android.widget.FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
-        frame.addView(scroll, LinearLayout.LayoutParams(0, Ui.MATCH, 1f))
+        scroll.addView(rows, FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
+        body.addView(scroll, LinearLayout.LayoutParams(0, Ui.MATCH, 1f))
+
+        frame.addView(body, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
+        panel.onClosed = {
+            body.descendantFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS
+            opener?.requestFocus()
+        }
+        frame.addView(panel, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
         build()
     }
 
     override fun onShow() = build()
 
+    override fun isModal() = panel.isOpen
+
     override fun onBack(): Boolean {
+        if (panel.isOpen) {
+            panel.back()
+            return true
+        }
         if (scroll.hasFocus()) {
             navViews[sel].requestFocus()
             return true
@@ -72,8 +97,18 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
         return false
     }
 
+    override fun preferredFocus(): View? {
+        val r = SettingsState.row
+        if (r >= 0 && r < rows.childCount && rows.getChildAt(r).isFocusable) {
+            SettingsState.row = -1
+            return rows.getChildAt(r)
+        }
+        return null
+    }
+
     private fun select(i: Int) {
         sel = i
+        SettingsState.section = i
         build()
     }
 
@@ -102,6 +137,7 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
 
     private fun build() {
         rows.removeAllViews()
+        refreshers.clear()
         when (sel) {
             0 -> playback()
             1 -> subtitles()
@@ -111,17 +147,37 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
             else -> about()
         }
         styleNav()
-        // Right from the section list jumps to the first row of the section
+        // Right from the section list jumps to the first setting; Left from a setting returns to the
+        // selected section (without switching to another one).
         var firstId = View.NO_ID
         for (i in 0 until rows.childCount) {
             val c = rows.getChildAt(i)
             if (c.isFocusable) {
                 if (c.id == View.NO_ID) c.id = View.generateViewId()
-                firstId = c.id
-                break
+                if (firstId == View.NO_ID) firstId = c.id
+                c.nextFocusLeftId = navViews[sel].id
             }
         }
         for (t in navViews) t.nextFocusRightId = firstId
+    }
+
+    // ---------- list popup ----------
+
+    private fun dropdown(title: String, labels: List<String>, selected: Int, from: View, onPick: (Int) -> Unit) {
+        opener = from
+        body.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        val (content, focus) = choiceRows(act, labels, selected) { i ->
+            onPick(i)
+            panel.hide()
+        }
+        panel.show(title, content, focus, 420, 0x66000000)
+    }
+
+    /** Rebuilds the whole UI (needed for theme changes) but returns to the same section and setting. */
+    private fun recreateKeepingPlace() {
+        SettingsState.section = sel
+        SettingsState.row = opener?.let { rows.indexOfChild(it) } ?: -1
+        act.recreate()
     }
 
     // ---------- row helpers ----------
@@ -144,30 +200,8 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
         rows.addView(t, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
     }
 
-    private fun row(
-        label: String,
-        value: () -> String,
-        dot: (() -> Int)? = null,
-        arrows: Boolean = true,
-        onStep: ((Int, Int) -> Unit)? = null,
-        onOk: (() -> Unit)? = null
-    ): StepRow {
-        val r = StepRow(act, label, arrows)
-        fun refresh() = r.setValue(value(), dot?.invoke())
-        refresh()
-        r.onStep = onStep?.let { step -> { d: Int, rep: Int -> step(d, rep); refresh() } }
-        r.onOk = onOk?.let { ok -> { ok(); refresh() } }
-        addRow(r)
-        return r
-    }
-
-    private fun toggle(label: String, get: () -> Boolean, set: (Boolean) -> Unit, after: () -> Unit = {}) {
-        fun flip() { set(!get()); after() }
-        row(label, { if (get()) "On" else "Off" }, onStep = { _, _ -> flip() }, onOk = { flip() })
-    }
-
-    /** Cycles through [labels]; the stored value is the list index. */
-    private fun choice(
+    /** A setting whose value is chosen from a list that opens when OK is pressed. */
+    private fun pick(
         label: String,
         labels: List<String>,
         get: () -> Int,
@@ -175,24 +209,32 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
         dot: ((Int) -> Int)? = null,
         after: () -> Unit = {}
     ) {
-        fun move(d: Int) {
-            set((get() + d + labels.size) % labels.size)
-            after()
+        val r = StepRow(act, label, arrows = false, valueMaxDp = 230, chevron = true)
+        fun refresh() {
+            val i = get().coerceIn(0, labels.size - 1)
+            r.setValue(labels[i], dot?.invoke(i))
         }
-        row(label, { labels[get().coerceIn(0, labels.size - 1)] },
-            dot = dot?.let { f -> { f(get().coerceIn(0, labels.size - 1)) } },
-            onStep = { d, _ -> move(d) }, onOk = { move(1) })
+        refresh()
+        refreshers.add { refresh() }
+        r.onOk = {
+            dropdown(label, labels, get().coerceIn(0, labels.size - 1), r) { i ->
+                set(i)
+                refresh()
+                after()
+            }
+        }
+        addRow(r)
     }
 
-    private fun stepper(label: String, get: () -> Int, set: (Int) -> Unit, min: Int, max: Int, step: Int, fmt: (Int) -> String) {
-        row(label, { fmt(get()) }, onStep = { d, rep ->
-            val s = if (rep >= 4) step * 3 else step
-            set((get() + d * s).coerceIn(min, max))
-        })
+    private fun toggle(label: String, get: () -> Boolean, set: (Boolean) -> Unit, after: () -> Unit = {}) {
+        pick(label, listOf("On", "Off"), { if (get()) 0 else 1 }, { set(it == 0) }, after = after)
     }
 
     private fun action(label: String, value: String = "", onOk: () -> Unit) {
-        row(label, { value }, arrows = false, onOk = onOk)
+        val r = StepRow(act, label, arrows = false, valueMaxDp = 230)
+        r.setValue(value)
+        r.onOk = onOk
+        addRow(r)
     }
 
     // ---------- sections ----------
@@ -202,60 +244,60 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
         toggle("Resume where you left off", { prefs.resumeOn() }, { prefs.setResumeOn(it) })
         toggle("Play next video automatically", { prefs.autoNext() }, { prefs.setAutoNext(it) })
         val steps = listOf(5, 10, 15, 30)
-        choice("Seek step", steps.map { "$it s" }, { steps.indexOf(prefs.seekStep()).coerceAtLeast(0) }, { prefs.setSeekStep(steps[it]) })
+        pick("Seek step", steps.map { "$it s" }, { steps.indexOf(prefs.seekStep()).coerceAtLeast(0) }, { prefs.setSeekStep(steps[it]) })
         val hides = listOf(3, 5, 8, 12)
-        choice("Hide controls after", hides.map { "$it s" }, { hides.indexOf(prefs.hideSecs()).let { i -> if (i < 0) 1 else i } }, { prefs.setHideSecs(hides[it]) })
+        pick("Hide controls after", hides.map { "$it s" }, { hides.indexOf(prefs.hideSecs()).let { i -> if (i < 0) 1 else i } }, { prefs.setHideSecs(hides[it]) })
         note("Next video means the next file in the same folder, sorted by name.")
     }
 
     private fun subtitles() {
         heading("Language")
         val langs = Langs.ALL.map { it.first }
-        choice("Primary language", langs, { prefs.lang(0) }, { prefs.setLang(0, it) })
-        choice("Secondary language", langs, { prefs.lang(1) }, { prefs.setLang(1, it) })
-        note("Used to pick subtitle files by name, for example Movie.pl.srt and Movie.en.srt.")
+        pick("Primary language", langs, { prefs.lang(0) }, { prefs.setLang(0, it) })
+        pick("Secondary language", langs, { prefs.lang(1) }, { prefs.setLang(1, it) })
+        note("Used to detect subtitle files automatically, from the file name or (for Polish and English) from the text inside.")
 
         heading("Sync")
         toggle("Auto-sync lines", { prefs.autoSync() }, { prefs.setAutoSync(it) })
-        choice("If lines overlap", listOf("Primary above", "Secondary above"),
+        pick("If lines overlap", listOf("Primary above", "Secondary above"),
             { if (prefs.sub1Above()) 0 else 1 }, { prefs.setSub1Above(it == 0) })
 
+        val bgs = (0..10).map { it * 10 }
+        val ys = (0..20).map { it * 5 }
         for (i in 0..1) {
             heading(if (i == 0) "Primary subtitle" else "Secondary subtitle")
             toggle("Show subtitle", { prefs.enabled(i) }, { prefs.setEnabled(i, it) })
-            choice("Font size", SIZES.map { "$it" }, { SIZES.indexOf(prefs.size(i)).coerceAtLeast(0) }, { prefs.setSize(i, SIZES[it]) })
-            choice("Font color", COLORS.map { it.first }, { prefs.color(i) }, { prefs.setColor(i, it) }, dot = { COLORS[it].second })
-            stepper("Background", { prefs.bg(i) }, { prefs.setBg(i, it) }, 0, 100, 10) { "$it%" }
-            stepper("Vertical position", { prefs.ypos(i) }, { prefs.setYpos(i, it) }, 0, 100, 4) {
-                when (it) { 0 -> "Top"; 100 -> "Bottom"; else -> "$it%" }
-            }
+            pick("Font size", SIZES.map { "$it" }, { SIZES.indexOf(prefs.size(i)).coerceAtLeast(0) }, { prefs.setSize(i, SIZES[it]) })
+            pick("Font color", COLORS.map { it.first }, { prefs.color(i) }, { prefs.setColor(i, it) }, dot = { COLORS[it].second })
+            pick("Background", bgs.map { "$it%" }, { (prefs.bg(i) + 5) / 10 }, { prefs.setBg(i, bgs[it]) })
+            pick("Vertical position", ys.map { if (it == 0) "Top" else if (it == 100) "Bottom" else "$it%" },
+                { (prefs.ypos(i) + 2) / 5 }, { prefs.setYpos(i, ys[it]) })
         }
         heading("Defaults")
         action("Reset subtitle style") {
             prefs.resetSubtitleStyle()
+            for (r in refreshers) r()
             Toast.makeText(act, "Subtitle style reset", Toast.LENGTH_SHORT).show()
-            build()
         }
         note("These settings apply to every video. You can also change them while watching from the Subtitles button.")
     }
 
     private fun appearance() {
         heading("Theme")
-        choice("Accent color", Ui.ACCENTS.map { it.first }, { prefs.accent() }, {
+        pick("Accent color", Ui.ACCENTS.map { it.first }, { prefs.accent() }, {
             prefs.setAccent(it)
             Ui.ACCENT = Ui.ACCENTS[it].second
-        }, dot = { Ui.ACCENTS[it].second }, after = { act.recreate() })
+        }, dot = { Ui.ACCENTS[it].second }, after = { recreateKeepingPlace() })
 
         heading("Library")
-        choice("Poster size", listOf("Small", "Medium", "Large"), { prefs.cardSize() }, { prefs.setCardSize(it) }, after = { act.recreate() })
-        toggle("Show thumbnails", { prefs.thumbs() }, { prefs.setThumbs(it) }, after = { act.recreate() })
+        pick("Poster size", listOf("Small", "Medium", "Large"), { prefs.cardSize() }, { prefs.setCardSize(it) }, after = { recreateKeepingPlace() })
+        toggle("Show thumbnails", { prefs.thumbs() }, { prefs.setThumbs(it) }, after = { recreateKeepingPlace() })
         note("Thumbnails are frames taken from the videos. Turn them off if browsing feels slow.")
     }
 
     private fun browser() {
         heading("Browsing")
-        val sorts = listOf("Name", "Date", "Size")
-        choice("Sort by", sorts, { prefs.sort() }, { prefs.setSort(it) })
+        pick("Sort by", listOf("Name", "Date", "Size"), { prefs.sort() }, { prefs.setSort(it) })
         toggle("Show subtitle files in folders", { prefs.showSubs() }, { prefs.setShowSubs(it) })
         toggle("Include internal storage in library", { prefs.scanInternal() }, { prefs.setScanInternal(it) }, after = { act.rescan(true) })
 
@@ -274,10 +316,10 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
         heading("Permission")
         val granted = act.hasStoragePermission()
         note(
-            if (granted) "Storage access is granted. USB drives and internal storage can be read."
-            else "Storage access is not granted, so videos cannot be found."
+            if (granted) "File access is granted. USB drives and internal storage can be read."
+            else "File access is not granted, so videos and subtitles cannot be found. Duoflix needs \"All files access\"."
         )
-        action("Grant storage access", if (granted) "Granted" else "") { act.requestStorage() }
+        action("Grant file access", if (granted) "Granted" else "") { act.requestStorage() }
         action("Open app settings") {
             try {
                 act.startActivity(
@@ -287,7 +329,7 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
                 Toast.makeText(act, "Open Settings > Apps > Duoflix > Permissions", Toast.LENGTH_LONG).show()
             }
         }
-        note("If no permission dialog appears: Settings > Apps > Duoflix > Permissions > Storage > Allow.")
+        note("If the TV has no such screen, grant it once from a computer: adb shell appops set ${act.packageName} MANAGE_EXTERNAL_STORAGE allow")
 
         heading("Detected storage")
         val list = Storage.list(act)
@@ -303,7 +345,7 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
 
     private fun about() {
         heading("Duoflix")
-        note("Version 1.5")
+        note("Version 1.6")
         note("Watch movies with two subtitle languages at once, for example Polish and English, with lines that appear and disappear together.")
         heading("Remote tips")
         note("Player: OK pauses and shows controls. Left/Right scrub. Up/Down move between the seek bar and buttons. Menu opens subtitle settings. Back closes panels, then controls, then the player.")

@@ -24,6 +24,10 @@ abstract class Screen(val act: MainActivity) {
     open fun onLibraryChanged() {}
     /** Return true if the back press was consumed (e.g. navigated up a folder). */
     open fun onBack(): Boolean = false
+    /** True while a list/panel is open on top of the screen (the rail must not steal Left/Right). */
+    open fun isModal(): Boolean = false
+    /** A view to focus when the content gets focus (instead of the first focusable one). */
+    open fun preferredFocus(): View? = null
 }
 
 private val SORT_NAMES = listOf("Name", "Date", "Size")
@@ -121,10 +125,11 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         addedSection.visibility = if (added.isEmpty()) View.GONE else View.VISIBLE
 
         val featured = cont.firstOrNull() ?: added.firstOrNull()
-        val key = (featured?.path ?: "none") + "|" + (featured?.let { act.prefs.resume(it.path) } ?: 0L)
+        val noPerm = !act.hasStoragePermission()
+        val key = (featured?.path ?: "none") + "|" + (featured?.let { act.prefs.resume(it.path) } ?: 0L) + "|" + noPerm
         if (key != heroKey) {
             heroKey = key
-            buildHero(featured, cont.isNotEmpty() && featured == cont.first())
+            buildHero(featured, cont.isNotEmpty() && featured == cont.first(), noPerm)
         }
         buildStorage()
     }
@@ -139,7 +144,7 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         storageSection.visibility = if (list.isEmpty()) View.GONE else View.VISIBLE
     }
 
-    private fun buildHero(item: VideoItem?, resuming: Boolean) {
+    private fun buildHero(item: VideoItem?, resuming: Boolean, noPerm: Boolean) {
         hero.removeAllViews()
         val r = act.dp(18).toFloat()
         hero.background = Ui.rounded(Ui.SURFACE, r)
@@ -180,6 +185,7 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         val kicker = Ui.label(
             act,
             when {
+                noPerm -> "ACCESS NEEDED"
                 item == null -> "WELCOME"
                 resuming -> "CONTINUE WATCHING"
                 else -> "RECENTLY ADDED"
@@ -189,7 +195,15 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         kicker.letterSpacing = 0.14f
         col.addView(kicker)
 
-        val title = Ui.label(act, if (item != null) Fmt.pretty(item.name) else "Watch in two languages", 32f, Ui.TEXT, Ui.medium)
+        val title = Ui.label(
+            act,
+            when {
+                noPerm -> "Allow access to your files"
+                item != null -> Fmt.pretty(item.name)
+                else -> "Watch in two languages"
+            },
+            32f, Ui.TEXT, Ui.medium
+        )
         title.maxLines = 2
         title.ellipsize = TextUtils.TruncateAt.END
         title.setPadding(0, act.dp(10), 0, 0)
@@ -198,6 +212,7 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         val d = if (item != null) Meta.duration(item.path) else 0L
         val pos = if (item != null) act.prefs.resume(item.path) else 0L
         val meta = when {
+            noPerm -> "Duoflix reads videos and subtitle files from your USB drives and internal storage. Turn on \"All files access\" for Duoflix."
             item == null -> "Plug in a USB drive with movies and subtitles, then pick a video."
             resuming && d > pos -> "${Fmt.time(d - pos)} left  ·  ${Fmt.size(item.size)}"
             d > 0 -> "${Fmt.time(d)}  ·  ${Fmt.size(item.size)}"
@@ -210,7 +225,9 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         val buttons = LinearLayout(act)
         buttons.orientation = LinearLayout.HORIZONTAL
         buttons.setPadding(0, act.dp(20), 0, 0)
-        val primary = if (item != null) {
+        val primary = if (noPerm) {
+            Ui.pill(act, "Grant access", true).apply { setOnClickListener { act.requestStorage() } }
+        } else if (item != null) {
             Ui.pill(act, if (resuming) "Resume" else "Play", true).apply {
                 setOnClickListener { PlayLauncher.play(act, File(item.path)) }
             }
@@ -219,9 +236,11 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         }
         heroButton = primary
         buttons.addView(primary)
-        val more = Ui.pill(act, "Browse videos", false)
-        more.setOnClickListener { act.go(1) }
-        buttons.addView(more, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { leftMargin = act.dp(14) })
+        if (!noPerm) {
+            val more = Ui.pill(act, "Browse videos", false)
+            more.setOnClickListener { act.go(1) }
+            buttons.addView(more, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { leftMargin = act.dp(14) })
+        }
         col.addView(buttons)
     }
 }

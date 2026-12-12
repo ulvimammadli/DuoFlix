@@ -26,24 +26,27 @@ class PlaySetupActivity : Activity() {
     private val rows = arrayOfNulls<StepRow>(2)
     private lateinit var panel: SidePanel
     private var opener: View? = null
+    private var detecting = false
+    private var pendingPlay = -1 // 0 = play, 1 = start over, requested while detecting
+    private lateinit var note: android.widget.TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = Prefs(this)
         val path = intent.getStringExtra("video") ?: run { finish(); return }
         video = File(path)
-        candidates = PlayLauncher.candidates(video)
+        candidates = emptyList()
 
+        // Remembered choice for this video, if any of its files still exists; otherwise detect automatically.
         val saved = prefs.savedSubs(path)
-        var autoPicked = false
-        if (saved != null) {
-            chosen[0] = saved.first?.let { File(it) }?.takeIf { it.exists() }
-            chosen[1] = saved.second?.let { File(it) }?.takeIf { it.exists() }
+        val savedA = saved?.first?.let { File(it) }?.takeIf { it.exists() }
+        val savedB = saved?.second?.let { File(it) }?.takeIf { it.exists() }
+        val useSaved = savedA != null || savedB != null
+        if (useSaved) {
+            chosen[0] = savedA
+            chosen[1] = savedB
         } else {
-            val g = PlayLauncher.guess(this, video)
-            chosen[0] = g.first
-            chosen[1] = g.second
-            autoPicked = g.first != null || g.second != null
+            detecting = true
         }
 
         val root = FrameLayout(this)
@@ -140,21 +143,12 @@ class PlaySetupActivity : Activity() {
         val names = listOf("Primary subtitle", "Secondary subtitle")
         for (i in 0..1) {
             val r = StepRow(this, names[i], arrows = false, valueMaxDp = 300)
-            r.setValue(chosen[i]?.name ?: "None", COLORS[prefs.color(i)].second)
+            r.setValue(if (detecting) "Detecting…" else label(chosen[i]), COLORS[prefs.color(i)].second)
             r.onOk = { openChooser(i, r) }
             rows[i] = r
             col.addView(r, LinearLayout.LayoutParams(dp(560), dp(58)).apply { bottomMargin = dp(4) })
         }
-        val note = Ui.label(
-            this,
-            when {
-                candidates.isEmpty() -> "No subtitle files (.srt, .vtt) found next to this video."
-                autoPicked -> "${candidates.size} subtitle file(s) found. Picked by name: " +
-                    Langs.name(prefs.lang(0)) + " + " + Langs.name(prefs.lang(1)) + "."
-                else -> "${candidates.size} subtitle file(s) found next to this video."
-            },
-            14f, Ui.TEXT3
-        )
+        note = Ui.label(this, if (detecting) "Looking for subtitle files…" else "", 14f, Ui.TEXT3)
         note.setPadding(dp(4), dp(8), 0, 0)
         col.addView(note, LinearLayout.LayoutParams(dp(560), Ui.WRAP))
 
@@ -164,26 +158,58 @@ class PlaySetupActivity : Activity() {
         setContentView(root)
 
         play.post { play.requestFocus() }
+
+        // Find the subtitle files in the background (reads a little of each file to recognise the language).
+        Thread {
+            val cands = PlayLauncher.candidates(video)
+            val guess = if (useSaved) null else PlayLauncher.guess(this, video)
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                candidates = cands
+                if (guess != null) {
+                    chosen[0] = guess.first
+                    chosen[1] = guess.second
+                }
+                detecting = false
+                for (i in 0..1) rows[i]?.setValue(label(chosen[i]), COLORS[prefs.color(i)].second)
+                note.text = when {
+                    cands.isEmpty() -> "No subtitle files (.srt, .vtt) found next to this video."
+                    !useSaved && (chosen[0] != null || chosen[1] != null) ->
+                        "${cands.size} subtitle file(s) found and picked automatically. Select a row to change."
+                    useSaved -> "${cands.size} subtitle file(s) found. Using your last choice for this video."
+                    else -> "${cands.size} subtitle file(s) found. Select a row to choose them."
+                }
+                if (pendingPlay >= 0) go(pendingPlay == 1)
+            }
+        }.start()
     }
+
+    private fun label(f: File?) = if (f == null) "None" else PlayLauncher.label(video, f)
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     private fun go(fromStart: Boolean) {
+        if (detecting) {
+            pendingPlay = if (fromStart) 1 else 0
+            note.text = "Finding subtitles, playback starts in a moment…"
+            return
+        }
         PlayLauncher.start(this, video, chosen[0], chosen[1], fromStart)
         finish()
     }
 
     private fun openChooser(i: Int, from: StepRow) {
+        if (detecting) return
         if (candidates.isEmpty()) {
             Toast.makeText(this, "No subtitle files found next to this video", Toast.LENGTH_SHORT).show()
             return
         }
         opener = from
-        val labels = listOf("None") + candidates.map { it.name }
+        val labels = listOf("None") + candidates.map { PlayLauncher.label(video, it) }
         val sel = candidates.indexOf(chosen[i]).let { if (it < 0) 0 else it + 1 }
         val (content, focus) = choiceRows(this, labels, sel) { idx ->
             chosen[i] = if (idx == 0) null else candidates[idx - 1]
-            from.setValue(chosen[i]?.name ?: "None", COLORS[prefs.color(i)].second)
+            from.setValue(label(chosen[i]), COLORS[prefs.color(i)].second)
             panel.hide()
         }
         panel.show(if (i == 0) "Primary subtitle" else "Secondary subtitle", content, focus, 520)

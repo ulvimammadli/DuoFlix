@@ -28,7 +28,13 @@ interface SubHost {
 }
 
 /** A settings row: label on the left, value with arrows on the right. Left/Right change it, OK activates. */
-class StepRow(ctx: Context, label: String, private val arrows: Boolean = true, valueMaxDp: Int = 190) : LinearLayout(ctx) {
+class StepRow(
+    ctx: Context,
+    label: String,
+    private val arrows: Boolean = true,
+    valueMaxDp: Int = 190,
+    chevron: Boolean = false
+) : LinearLayout(ctx) {
     var onStep: ((dir: Int, repeat: Int) -> Unit)? = null
     var onOk: (() -> Unit)? = null
 
@@ -37,6 +43,7 @@ class StepRow(ctx: Context, label: String, private val arrows: Boolean = true, v
     private val dot = View(ctx)
     private val left = Ui.label(ctx, "‹", 26f, Ui.TEXT3, Ui.medium)
     private val right = Ui.label(ctx, "›", 26f, Ui.TEXT3, Ui.medium)
+    private val chev = Ui.label(ctx, "›", 26f, Ui.TEXT3, Ui.medium)
 
     init {
         orientation = HORIZONTAL
@@ -53,6 +60,7 @@ class StepRow(ctx: Context, label: String, private val arrows: Boolean = true, v
         if (arrows) addView(left, LayoutParams(Ui.WRAP, Ui.WRAP).apply { rightMargin = ctx.dp(10) })
         addView(valueTv, LayoutParams(Ui.WRAP, Ui.WRAP))
         if (arrows) addView(right, LayoutParams(Ui.WRAP, Ui.WRAP).apply { leftMargin = ctx.dp(10) })
+        if (chevron) addView(chev, LayoutParams(Ui.WRAP, Ui.WRAP).apply { leftMargin = ctx.dp(12) })
 
         val bg = Ui.rounded(Ui.FOCUS_BG, ctx.dp(12).toFloat())
         Ui.scaleOnFocus(this, 1.0f) { f ->
@@ -61,6 +69,7 @@ class StepRow(ctx: Context, label: String, private val arrows: Boolean = true, v
             valueTv.setTextColor(if (f) Ui.ON_FOCUS else Ui.TEXT2)
             left.setTextColor(if (f) Ui.ON_FOCUS else Ui.TEXT3)
             right.setTextColor(if (f) Ui.ON_FOCUS else Ui.TEXT3)
+            chev.setTextColor(if (f) Ui.ON_FOCUS else Ui.TEXT3)
         }
     }
 

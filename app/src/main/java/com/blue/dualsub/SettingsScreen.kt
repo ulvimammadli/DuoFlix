@@ -284,10 +284,10 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
                     Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + act.packageName))
                 )
             } catch (e: Exception) {
-                Toast.makeText(act, "Open Settings > Apps > DualSub Player > Permissions", Toast.LENGTH_LONG).show()
+                Toast.makeText(act, "Open Settings > Apps > Duoflix > Permissions", Toast.LENGTH_LONG).show()
             }
         }
-        note("If no permission dialog appears: Settings > Apps > DualSub Player > Permissions > Storage > Allow.")
+        note("If no permission dialog appears: Settings > Apps > Duoflix > Permissions > Storage > Allow.")
 
         heading("Detected storage")
         val list = Storage.list(act)
@@ -302,8 +302,8 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
     }
 
     private fun about() {
-        heading("DualSub Player")
-        note("Version 1.4")
+        heading("Duoflix")
+        note("Version 1.5")
         note("Watch movies with two subtitle languages at once, for example Polish and English, with lines that appear and disappear together.")
         heading("Remote tips")
         note("Player: OK pauses and shows controls. Left/Right scrub. Up/Down move between the seek bar and buttons. Menu opens subtitle settings. Back closes panels, then controls, then the player.")

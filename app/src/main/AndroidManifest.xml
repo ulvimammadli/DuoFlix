@@ -9,8 +9,8 @@
         android:name=".App"
         android:allowBackup="false"
         android:banner="@drawable/banner"
-        android:icon="@drawable/banner"
-        android:label="DualSub Player"
+        android:icon="@drawable/ic_launcher"
+        android:label="Duoflix"
         android:requestLegacyExternalStorage="true"
         android:theme="@style/AppTheme">
 
@@ -23,6 +23,10 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".PlaySetupActivity"
+            android:exported="false" />
 
         <activity
             android:name=".PlayerActivity"

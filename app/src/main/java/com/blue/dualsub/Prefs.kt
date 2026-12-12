@@ -113,6 +113,16 @@ class Prefs(context: Context) {
     fun showSubs() = sp.getBoolean("showsubs", true)
     fun setShowSubs(v: Boolean) = sp.edit().putBoolean("showsubs", v).apply()
 
+    /** The subtitle files last used for a video (primary, secondary); null entries mean none. */
+    fun savedSubs(path: String): Pair<String?, String?>? {
+        val v = sp.getString("subs:$path", null) ?: return null
+        val parts = v.split("|")
+        if (parts.size != 2) return null
+        return Pair(parts[0].ifEmpty { null }, parts[1].ifEmpty { null })
+    }
+    fun setSavedSubs(path: String, a: String?, b: String?) =
+        sp.edit().putString("subs:$path", (a ?: "") + "|" + (b ?: "")).apply()
+
     fun scanInternal() = sp.getBoolean("scaninternal", true)
     fun setScanInternal(v: Boolean) = sp.edit().putBoolean("scaninternal", v).apply()
 }

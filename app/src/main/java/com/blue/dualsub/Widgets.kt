@@ -382,7 +382,7 @@ class Rail(
         )
         clipChildren = true
 
-        brand = Ui.label(ctx, "DUALSUB", 15f, Ui.ACCENT, Ui.medium)
+        brand = Ui.label(ctx, "DUOFLIX", 15f, Ui.ACCENT, Ui.medium)
         brand.letterSpacing = 0.2f
         brand.alpha = 0f
         addView(brand, LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.TOP or Gravity.START).apply {

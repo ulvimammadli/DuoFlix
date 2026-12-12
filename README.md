@@ -1,4 +1,4 @@
-# DualSub Player (Android TV / Google TV)
+# Duoflix (Android TV / Google TV)
 
 Plays video from a USB stick and draws two subtitle files at once (e.g. Polish + English).
 
@@ -20,6 +20,12 @@ Plays video from a USB stick and draws two subtitle files at once (e.g. Polish +
 - Live preview on the paused video while you adjust; the two subtitles are kept apart so they never overlap
 - Auto-sync: finds the offset and frame-rate difference between the two files and pairs lines so matching
   dialogue appears and disappears together (SubtitleAligner.kt)
+
+## Version 1.5 (test feedback)
+- Renamed to Duoflix with the new logo (launcher icon and TV banner)
+- Each subtitle owns a fixed two-line slot: when one disappears the other no longer moves
+- New play screen when a video is picked: backdrop, resume info, Play / Start over, and the two subtitle
+  choices (picked by language from file names, or remembered from last time)
 
 ## Version 1.4 (Phase 4: settings)
 - Two-pane settings: Playback, Subtitles, Appearance, File browser, Storage, About

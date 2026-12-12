@@ -12,8 +12,8 @@ android {
         minSdk = 29
         // targetSdk 29 + requestLegacyExternalStorage = plain file access to USB sticks
         targetSdk = 29
-        versionCode = 5
-        versionName = "1.4"
+        versionCode = 6
+        versionName = "1.5"
     }
 
     signingConfigs {

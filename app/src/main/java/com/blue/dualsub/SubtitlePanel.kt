@@ -28,7 +28,7 @@ interface SubHost {
 }
 
 /** A settings row: label on the left, value with arrows on the right. Left/Right change it, OK activates. */
-class StepRow(ctx: Context, label: String, private val arrows: Boolean = true) : LinearLayout(ctx) {
+class StepRow(ctx: Context, label: String, private val arrows: Boolean = true, valueMaxDp: Int = 190) : LinearLayout(ctx) {
     var onStep: ((dir: Int, repeat: Int) -> Unit)? = null
     var onOk: (() -> Unit)? = null
 
@@ -49,7 +49,7 @@ class StepRow(ctx: Context, label: String, private val arrows: Boolean = true) :
         addView(dot, LayoutParams(ctx.dp(14), ctx.dp(14)).apply { rightMargin = ctx.dp(8) })
         valueTv.maxLines = 1
         valueTv.ellipsize = TextUtils.TruncateAt.MIDDLE
-        valueTv.maxWidth = ctx.dp(190)
+        valueTv.maxWidth = ctx.dp(valueMaxDp)
         if (arrows) addView(left, LayoutParams(Ui.WRAP, Ui.WRAP).apply { rightMargin = ctx.dp(10) })
         addView(valueTv, LayoutParams(Ui.WRAP, Ui.WRAP))
         if (arrows) addView(right, LayoutParams(Ui.WRAP, Ui.WRAP).apply { leftMargin = ctx.dp(10) })

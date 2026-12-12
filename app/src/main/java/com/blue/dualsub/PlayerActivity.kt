@@ -206,7 +206,12 @@ class PlayerActivity : Activity() {
         if (i !in playlist.indices || i == plIndex) return
         saveResume()
         val f = playlist[i]
-        val (s1, s2) = PlayLauncher.guess(this, f)
+        val saved = prefs.savedSubs(f.absolutePath)
+        val (s1, s2) = if (saved != null) {
+            Pair(saved.first?.let { File(it) }?.takeIf { it.exists() }, saved.second?.let { File(it) }?.takeIf { it.exists() })
+        } else {
+            PlayLauncher.guess(this, f)
+        }
         startVideo(f.absolutePath, s1?.absolutePath, s2?.absolutePath)
         showControls(null)
     }
@@ -270,8 +275,32 @@ class PlayerActivity : Activity() {
         val top = if (controlsVisible) dp(100) else dp(20)
         val bottom = h - (if (controlsVisible) dp(215) else dp(30))
 
-        class Slot(val i: Int, val hgt: Int, var y: Int)
-        val slots = ArrayList<Slot>()
+        // Each subtitle owns a fixed two-line slot that does not depend on what is currently shown,
+        // so one subtitle appearing or disappearing never moves the other.
+        val slotH = IntArray(2)
+        val slotY = IntArray(2)
+        for (i in 0..1) {
+            val v = views[i]
+            slotH[i] = 2 * v.lineHeight + v.paddingTop + v.paddingBottom
+            val edge = top + (prefs.ypos(i) / 100f * (bottom - top)).toInt()
+            slotY[i] = (edge - slotH[i]).coerceIn(top, maxOf(top, bottom - slotH[i]))
+        }
+        val order = listOf(0, 1).sortedWith(compareBy<Int>({ prefs.ypos(it) }, { if (prefs.sub1Above()) it else -it }))
+        val up = order[0]
+        val lo = order[1]
+        val slotOverlap = slotY[up] + slotH[up] + dp(6) - slotY[lo]
+        if (slotOverlap > 0) {
+            val room = bottom - (slotY[lo] + slotH[lo])
+            val down = minOf(slotOverlap, maxOf(0, room))
+            slotY[lo] += down
+            val rem = slotOverlap - down
+            if (rem > 0) slotY[up] = maxOf(top, slotY[up] - rem)
+        }
+
+        // Place the visible text inside its slot: bottom-anchored in the lower half of the screen,
+        // top-anchored in the upper half.
+        val y = IntArray(2)
+        val hgt = IntArray(2)
         for (i in 0..1) {
             val v = views[i]
             if (v.visibility != View.VISIBLE) continue
@@ -286,29 +315,25 @@ class PlayerActivity : Activity() {
                 View.MeasureSpec.makeMeasureSpec(availW, View.MeasureSpec.AT_MOST),
                 View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
             )
-            val hgt = v.measuredHeight
-            val bottomEdge = top + (prefs.ypos(i) / 100f * (bottom - top)).toInt()
-            val y = (bottomEdge - hgt).coerceIn(top, maxOf(top, bottom - hgt))
-            slots.add(Slot(i, hgt, y))
+            hgt[i] = v.measuredHeight
+            y[i] = if (prefs.ypos(i) > 50) slotY[i] + slotH[i] - hgt[i] else slotY[i]
         }
-        if (slots.size == 2) {
-            val order = slots.sortedWith(compareBy<Slot>({ prefs.ypos(it.i) }, { if (prefs.sub1Above()) it.i else -it.i }))
-            val up = order[0]
-            val lo = order[1]
-            val overlap = up.y + up.hgt + dp(6) - lo.y
-            if (overlap > 0) {
-                val room = bottom - (lo.y + lo.hgt)
-                val down = minOf(overlap, maxOf(0, room))
-                lo.y += down
-                val rem = overlap - down
-                if (rem > 0) up.y = maxOf(top, up.y - rem)
+
+        // A text taller than its slot (three or more lines) may reach the other one: move them apart.
+        if (views[0].visibility == View.VISIBLE && views[1].visibility == View.VISIBLE) {
+            val clash = y[up] + hgt[up] + dp(4) - y[lo]
+            if (clash > 0) {
+                val shiftUp = minOf(clash, maxOf(0, y[up] - top))
+                y[up] -= shiftUp
+                y[lo] += clash - shiftUp
             }
         }
-        for (s in slots) {
-            val v = views[s.i]
+        for (i in 0..1) {
+            val v = views[i]
+            if (v.visibility != View.VISIBLE) continue
             v.animate().cancel()
-            if (animate) v.animate().translationY(s.y.toFloat()).setDuration(180).start()
-            else v.translationY = s.y.toFloat()
+            if (animate) v.animate().translationY(y[i].toFloat()).setDuration(180).start()
+            else v.translationY = y[i].toFloat()
         }
     }
 

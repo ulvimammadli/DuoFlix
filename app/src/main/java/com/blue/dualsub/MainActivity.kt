@@ -92,11 +92,11 @@ class MainActivity : Activity() {
 
     /** Android 11+ needs "All files access" to read USB drives and subtitle files by path. */
     fun hasStoragePermission(): Boolean =
-        if (Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager()
+        if (BuildConfig.ALL_FILES && Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager()
         else checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
 
     fun requestStorage() {
-        if (Build.VERSION.SDK_INT >= 30) {
+        if (BuildConfig.ALL_FILES && Build.VERSION.SDK_INT >= 30) {
             try {
                 startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")))
                 return
@@ -115,17 +115,25 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Shown when the TV has no direct "All files access" screen: explains the manual route. */
     private fun showAccessHelp() {
         AlertDialog.Builder(this)
             .setTitle("Allow access to files")
             .setMessage(
-                "This TV does not offer the \"All files access\" screen, so it has to be granted once from a computer.\n\n" +
-                    "1. Turn on Developer options and network debugging on the TV.\n" +
-                    "2. Connect with: adb connect <TV address>\n" +
-                    "3. Run:\nadb shell appops set $packageName MANAGE_EXTERNAL_STORAGE allow\n\n" +
-                    "Then reopen Duoflix."
+                "Turn it on in the TV settings:\n" +
+                    "Settings > Apps > See all apps > Duoflix > Permissions > Files and media > Allow management of all files.\n\n" +
+                    "If that option is not there, install the compatible build (Duoflix-compat.apk) instead, " +
+                    "or grant it once from a computer:\n" +
+                    "adb shell appops set $packageName MANAGE_EXTERNAL_STORAGE allow"
             )
-            .setPositiveButton("OK", null)
+            .setPositiveButton("Open app settings") { _, _ ->
+                try {
+                    startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+                } catch (e: Exception) {
+                    android.widget.Toast.makeText(this, "Open Settings > Apps > Duoflix > Permissions", android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+            .setNegativeButton("Close", null)
             .show()
     }
 
@@ -186,8 +194,10 @@ class MainActivity : Activity() {
         val s = screens[i]
         content.removeAllViews()
         content.addView(s.root, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
+        s.root.animate().cancel()
         s.root.alpha = 0f
-        s.root.animate().alpha(1f).setDuration(200).start()
+        s.root.translationX = dp(36).toFloat()
+        s.root.animate().alpha(1f).translationX(0f).setStartDelay(0).setDuration(320).setInterpolator(Ui.EASE).start()
         s.onShow()
     }
 

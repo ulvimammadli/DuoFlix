@@ -45,6 +45,8 @@ class VideoCardAdapter(
 
     override fun getItemCount() = items.size
 
+    private val entered = HashSet<String>()
+
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
         val r = ctx.dp(10).toFloat()
         val thumbH = cardW * 9 / 16
@@ -78,7 +80,7 @@ class VideoCardAdapter(
 
         val ring = View(ctx)
         ring.background = Ui.rounded(0, r, ctx.dp(3), Color.WHITE)
-        ring.visibility = View.GONE
+        ring.alpha = 0f
         frame.addView(ring, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
 
         val title = Ui.label(ctx, "", 15f, Ui.TEXT2, Ui.medium)
@@ -100,10 +102,11 @@ class VideoCardAdapter(
         root.addView(title, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
         root.addView(meta, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
 
-        Ui.scaleOnFocus(root, 1.06f) { f ->
-            ring.visibility = if (f) View.VISIBLE else View.GONE
-            title.setTextColor(if (f) Ui.TEXT else Ui.TEXT2)
+        val fx = Ui.FocusFx { f ->
+            ring.alpha = f
+            title.setTextColor(Ui.blend(Ui.TEXT2, Ui.TEXT, f))
         }
+        Ui.scaleOnFocus(root, 1.07f) { f -> fx.to(f) }
         return VH(root, thumb, ph, dur, track, fill, title, meta)
     }
 
@@ -115,6 +118,16 @@ class VideoCardAdapter(
         h.placeholder.visibility = View.VISIBLE
         h.root.setOnClickListener { onOpen(item) }
         bindMeta(h, item)
+        // cards rise and fade in one after another the first time they appear
+        if (entered.add(item.path) && position < 16) {
+            h.root.alpha = 0f
+            h.root.translationY = ctx.dp(30).toFloat()
+            h.root.animate().alpha(1f).translationY(0f)
+                .setStartDelay(position * 40L).setDuration(380).setInterpolator(Ui.EASE).start()
+        } else {
+            h.root.alpha = 1f
+            h.root.translationY = 0f
+        }
         if (!prefs.thumbs()) return
         Thumbs.load(item, cardW) { bmp ->
             if (h.thumb.tag == item.path) {
@@ -195,6 +208,7 @@ class RowAdapter(private val ctx: Context, private val onOpen: (Row) -> Unit) :
         val meta: TextView
     ) : RecyclerView.ViewHolder(root) {
         var iconTint = Ui.TEXT2
+        var fx: Ui.FocusFx? = null
     }
 
     override fun getItemCount() = rows.size
@@ -234,13 +248,18 @@ class RowAdapter(private val ctx: Context, private val onOpen: (Row) -> Unit) :
 
         val vh = VH(root, icon, title, second, meta)
         val focusedBg = Ui.rounded(Ui.FOCUS_BG, r)
-        Ui.scaleOnFocus(root, 1.0f) { f ->
-            root.background = if (f) focusedBg else null
-            title.setTextColor(if (f) Ui.ON_FOCUS else Ui.TEXT)
-            second.setTextColor(if (f) 0xFF55555F.toInt() else Ui.TEXT3)
-            meta.setTextColor(if (f) 0xFF55555F.toInt() else Ui.TEXT2)
-            icon.setColorFilter(if (f) Ui.ON_FOCUS else vh.iconTint)
+        focusedBg.alpha = 0
+        root.background = focusedBg
+        val dark = 0xFF55555F.toInt()
+        val fx = Ui.FocusFx { f ->
+            focusedBg.alpha = (255 * f).toInt()
+            title.setTextColor(Ui.blend(Ui.TEXT, Ui.ON_FOCUS, f))
+            second.setTextColor(Ui.blend(Ui.TEXT3, dark, f))
+            meta.setTextColor(Ui.blend(Ui.TEXT2, dark, f))
+            icon.setColorFilter(Ui.blend(vh.iconTint, Ui.ON_FOCUS, f))
         }
+        vh.fx = fx
+        Ui.scaleOnFocus(root, 1.0f) { f -> fx.to(f) }
         return vh
     }
 
@@ -256,15 +275,11 @@ class RowAdapter(private val ctx: Context, private val onOpen: (Row) -> Unit) :
             2 -> { h.icon.setImageResource(R.drawable.ic_subtitles); h.iconTint = Ui.TEXT3 }
             else -> { h.icon.setImageResource(R.drawable.ic_usb); h.iconTint = Ui.TEAL }
         }
-        h.icon.setColorFilter(h.iconTint)
         val usable = row.kind != 2
         h.root.isFocusable = usable
         h.root.isClickable = usable
         h.root.alpha = if (usable) 1f else 0.55f
-        h.root.background = null
-        h.title.setTextColor(Ui.TEXT)
-        h.second.setTextColor(Ui.TEXT3)
-        h.meta.setTextColor(Ui.TEXT2)
+        h.fx?.snap(h.root.isFocused)
         h.root.setOnClickListener { if (usable) onOpen(row) }
     }
 }
@@ -342,9 +357,10 @@ object Cards {
 
         val ring = View(ctx)
         ring.background = Ui.rounded(0, r, ctx.dp(3), Color.WHITE)
-        ring.visibility = View.GONE
+        ring.alpha = 0f
         root.addView(ring, FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH))
-        Ui.scaleOnFocus(root, 1.05f) { f -> ring.visibility = if (f) View.VISIBLE else View.GONE }
+        val fx = Ui.FocusFx { f -> ring.alpha = f }
+        Ui.scaleOnFocus(root, 1.06f) { f -> fx.to(f) }
         root.layoutParams = LinearLayout.LayoutParams(widthPx, Ui.WRAP).apply {
             setMargins(ctx.dp(8), ctx.dp(8), ctx.dp(8), ctx.dp(8))
         }
@@ -371,6 +387,9 @@ class Rail(
     private val brand: TextView
     private var selected = 0
     private var focusedIdx = -1
+    private val focusFrac = FloatArray(16)
+    private val selDraw = ArrayList<GradientDrawable>()
+    private val focDraw = ArrayList<GradientDrawable>()
     private var frac = 0f
     private var target = 0f
     private var anim: ValueAnimator? = null
@@ -411,9 +430,18 @@ class Rail(
             label.setPadding(ctx.dp(18), 0, 0, 0)
             item.addView(label, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP))
             item.setOnClickListener { onClick(i) }
+            val sd = Ui.rounded(0x1FFFFFFF, ctx.dp(14).toFloat())
+            val fd = Ui.rounded(Ui.FOCUS_BG, ctx.dp(14).toFloat())
+            item.background = android.graphics.drawable.LayerDrawable(arrayOf(sd, fd))
+            selDraw.add(sd)
+            focDraw.add(fd)
+            val fx = Ui.FocusFx { f ->
+                focusFrac[i] = f
+                style(i)
+            }
             item.setOnFocusChangeListener { _, has ->
                 if (has) focusedIdx = i else if (focusedIdx == i) focusedIdx = -1
-                style(i)
+                fx.to(has)
                 if (has) onFocused(i)
             }
             col.addView(item, LinearLayout.LayoutParams(Ui.MATCH, ctx.dp(58)).apply {
@@ -435,20 +463,12 @@ class Rail(
     }
 
     private fun style(i: Int) {
-        val focused = focusedIdx == i
+        val f = focusFrac[i]
         val sel = selected == i
-        itemViews[i].background = when {
-            focused -> Ui.rounded(Ui.FOCUS_BG, context.dp(14).toFloat())
-            sel -> Ui.rounded(0x1FFFFFFF, context.dp(14).toFloat())
-            else -> null
-        }
-        val c = when {
-            focused -> Ui.ON_FOCUS
-            sel -> Ui.TEXT
-            else -> Ui.TEXT3
-        }
-        iconViews[i].setColorFilter(c)
-        labelViews[i].setTextColor(if (focused) Ui.ON_FOCUS else if (sel) Ui.TEXT else Ui.TEXT2)
+        selDraw[i].alpha = if (sel) 255 else 0
+        focDraw[i].alpha = (255 * f).toInt()
+        iconViews[i].setColorFilter(Ui.blend(if (sel) Ui.TEXT else Ui.TEXT3, Ui.ON_FOCUS, f))
+        labelViews[i].setTextColor(Ui.blend(if (sel) Ui.TEXT else Ui.TEXT2, Ui.ON_FOCUS, f))
     }
 
     fun setExpanded(expand: Boolean) {
@@ -457,7 +477,8 @@ class Rail(
         target = t
         anim?.cancel()
         anim = ValueAnimator.ofFloat(frac, t).apply {
-            duration = 180
+            duration = 260
+            interpolator = Ui.EASE
             addUpdateListener {
                 frac = it.animatedValue as Float
                 applyFrac()
@@ -470,7 +491,8 @@ class Rail(
         val lp = layoutParams
         lp.width = (collapsedW + (expandedW - collapsedW) * frac).toInt()
         layoutParams = lp
-        for (l in labelViews) l.alpha = frac
+        val la = ((frac - 0.25f) / 0.75f).coerceIn(0f, 1f)
+        for (l in labelViews) l.alpha = la
         brand.alpha = frac
     }
 }

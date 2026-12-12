@@ -158,7 +158,9 @@ class HomeScreen(act: MainActivity) : Screen(act) {
             Thumbs.load(item, 1280) { bmp ->
                 if (bmp != null && img.isAttachedToWindow) {
                     img.setImageBitmap(bmp)
-                    img.animate().alpha(1f).setDuration(400).start()
+                    img.scaleX = 1.08f
+                    img.scaleY = 1.08f
+                    img.animate().alpha(1f).scaleX(1f).scaleY(1f).setStartDelay(0).setDuration(1400).setInterpolator(Ui.EASE).start()
                 }
             }
         }
@@ -236,6 +238,9 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         }
         heroButton = primary
         buttons.addView(primary)
+        buttons.clipChildren = false
+        buttons.clipToPadding = false
+        col.clipChildren = false
         if (!noPerm) {
             val more = Ui.pill(act, "Browse videos", false)
             more.setOnClickListener { act.go(1) }

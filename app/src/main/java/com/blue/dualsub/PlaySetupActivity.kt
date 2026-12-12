@@ -61,7 +61,9 @@ class PlaySetupActivity : Activity() {
             Thumbs.load(VideoItem.of(video), 1280) { bmp ->
                 if (bmp != null && !isFinishing) {
                     img.setImageBitmap(bmp)
-                    img.animate().alpha(0.9f).setDuration(500).start()
+                    img.scaleX = 1.1f
+                    img.scaleY = 1.1f
+                    img.animate().alpha(0.9f).scaleX(1f).scaleY(1f).setStartDelay(0).setDuration(1600).setInterpolator(Ui.EASE).start()
                 }
             }
         }
@@ -133,6 +135,10 @@ class PlaySetupActivity : Activity() {
             over.setOnClickListener { go(true) }
             buttons.addView(over, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { leftMargin = dp(14) })
         }
+        buttons.clipChildren = false
+        buttons.clipToPadding = false
+        col.clipChildren = false
+        col.clipToPadding = false
         col.addView(buttons)
 
         // subtitles
@@ -158,6 +164,14 @@ class PlaySetupActivity : Activity() {
         setContentView(root)
 
         play.post { play.requestFocus() }
+
+        // content rises in one piece at a time; the backdrop settles in slowly
+        for (k in 0 until col.childCount) {
+            val c = col.getChildAt(k)
+            c.alpha = 0f
+            c.translationY = dp(26).toFloat()
+            c.animate().alpha(1f).translationY(0f).setStartDelay(80L + k * 70L).setDuration(420).setInterpolator(Ui.EASE).start()
+        }
 
         // Find the subtitle files in the background (reads a little of each file to recognise the language).
         Thread {

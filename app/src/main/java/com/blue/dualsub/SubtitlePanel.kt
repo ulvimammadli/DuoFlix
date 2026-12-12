@@ -63,14 +63,18 @@ class StepRow(
         if (chevron) addView(chev, LayoutParams(Ui.WRAP, Ui.WRAP).apply { leftMargin = ctx.dp(12) })
 
         val bg = Ui.rounded(Ui.FOCUS_BG, ctx.dp(12).toFloat())
-        Ui.scaleOnFocus(this, 1.0f) { f ->
-            background = if (f) bg else null
-            labelTv.setTextColor(if (f) Ui.ON_FOCUS else Ui.TEXT)
-            valueTv.setTextColor(if (f) Ui.ON_FOCUS else Ui.TEXT2)
-            left.setTextColor(if (f) Ui.ON_FOCUS else Ui.TEXT3)
-            right.setTextColor(if (f) Ui.ON_FOCUS else Ui.TEXT3)
-            chev.setTextColor(if (f) Ui.ON_FOCUS else Ui.TEXT3)
+        bg.alpha = 0
+        background = bg
+        val fx = Ui.FocusFx { f ->
+            bg.alpha = (255 * f).toInt()
+            labelTv.setTextColor(Ui.blend(Ui.TEXT, Ui.ON_FOCUS, f))
+            valueTv.setTextColor(Ui.blend(Ui.TEXT2, Ui.ON_FOCUS, f))
+            val dim = Ui.blend(Ui.TEXT3, Ui.ON_FOCUS, f)
+            left.setTextColor(dim)
+            right.setTextColor(dim)
+            chev.setTextColor(dim)
         }
+        Ui.scaleOnFocus(this, 1.0f) { f -> fx.to(f) }
     }
 
     fun setValue(s: String, dotColor: Int? = null) {
@@ -104,6 +108,7 @@ class SubtitlePanelUi(private val ctx: Context, private val host: SubHost) {
     val root = LinearLayout(ctx)
 
     private val tabViews = ArrayList<TextView>()
+    private val chips = ArrayList<Chip>()
     private val rows = LinearLayout(ctx)
     private var tab = 0
     private var chooserFor = -1
@@ -127,8 +132,11 @@ class SubtitlePanelUi(private val ctx: Context, private val host: SubHost) {
             t.setPadding(ctx.dp(18), ctx.dp(10), ctx.dp(18), ctx.dp(10))
             t.isFocusable = true
             t.isClickable = true
+            val chip = Chip(t, ctx.dp(30).toFloat())
+            chips.add(chip)
             t.setOnFocusChangeListener { _, f ->
                 focusedTab = if (f) i else if (focusedTab == i) -1 else focusedTab
+                chip.focus(f)
                 if (f && tab != i) select(i) else styleTabs()
             }
             tabViews.add(t)
@@ -169,26 +177,18 @@ class SubtitlePanelUi(private val ctx: Context, private val host: SubHost) {
 
     private fun styleTabs() {
         val trackColors = listOf(COLORS[host.prefs.color(0)].second, COLORS[host.prefs.color(1)].second, Ui.TEXT)
-        for ((i, t) in tabViews.withIndex()) {
-            val focused = focusedTab == i
-            val selected = tab == i
-            t.background = when {
-                focused -> Ui.rounded(Ui.FOCUS_BG, ctx.dp(30).toFloat())
-                selected -> Ui.rounded(0x33FFFFFF, ctx.dp(30).toFloat())
-                else -> null
-            }
-            t.setTextColor(
-                when {
-                    focused -> Ui.ON_FOCUS
-                    selected -> trackColors[i]
-                    else -> Ui.TEXT2
-                }
-            )
+        for ((i, c) in chips.withIndex()) {
+            c.selected = tab == i
+            c.selectedText = trackColors[i]
+            c.update()
         }
     }
 
     private fun rebuild() {
         rows.removeAllViews()
+        rows.alpha = 0f
+        rows.translationY = ctx.dp(10).toFloat()
+        rows.animate().alpha(1f).translationY(0f).setStartDelay(0).setDuration(220).setInterpolator(Ui.EASE).start()
         statusTv = null
         when {
             chooserFor >= 0 -> buildChooser(chooserFor)

@@ -60,13 +60,14 @@ class CtlButton(
         labelTv.visibility = if (label.isEmpty()) View.GONE else View.VISIBLE
         addView(labelTv, LayoutParams(ctx.dp(96), Ui.WRAP))
 
-        Ui.scaleOnFocus(this, 1.12f) { f ->
-            circle.background = if (f) focusBg else idleBg
-            val c = if (f) Ui.ON_FOCUS else Color.WHITE
+        val fx = Ui.FocusFx { f ->
+            idleBg.setColor(Ui.blend(0x26FFFFFF, Ui.FOCUS_BG, f))
+            val c = Ui.blend(Color.WHITE, Ui.ON_FOCUS, f)
             icon.setColorFilter(c)
             badgeTv?.setTextColor(c)
-            labelTv.setTextColor(if (f) Ui.TEXT else Ui.TEXT2)
+            labelTv.setTextColor(Ui.blend(Ui.TEXT2, Ui.TEXT, f))
         }
+        Ui.scaleOnFocus(this, 1.14f) { f -> fx.to(f) }
     }
 
     fun setIcon(res: Int) = icon.setImageResource(res)
@@ -196,19 +197,20 @@ class SidePanel(ctx: Context) : FrameLayout(ctx) {
         body.addView(content, FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
         closing = false
         animate().cancel()
+        card.animate().cancel()
         alpha = 0f
-        card.translationX = panelW.toFloat() * 0.35f
+        card.translationX = panelW.toFloat()
         visibility = View.VISIBLE
-        animate().alpha(1f).setDuration(200).start()
-        card.animate().translationX(0f).setDuration(220).start()
+        animate().alpha(1f).setStartDelay(0).setDuration(260).setInterpolator(Ui.EASE).start()
+        card.animate().translationX(0f).setStartDelay(0).setDuration(340).setInterpolator(Ui.EASE).start()
         post { focus?.requestFocus() }
     }
 
     fun hide() {
         if (!isOpen) return
         closing = true
-        card.animate().translationX(panelW.toFloat() * 0.35f).setDuration(180).start()
-        animate().alpha(0f).setDuration(180).withEndAction {
+        card.animate().translationX(panelW.toFloat()).setStartDelay(0).setDuration(240).setInterpolator(Ui.EASE_IN).start()
+        animate().alpha(0f).setStartDelay(0).setDuration(240).setInterpolator(Ui.EASE_IN).withEndAction {
             if (closing) {
                 visibility = View.GONE
                 closing = false
@@ -239,11 +241,15 @@ fun choiceRows(ctx: Context, labels: List<String>, selected: Int, onPick: (Int) 
         check.visibility = if (i == selected) View.VISIBLE else View.INVISIBLE
         row.addView(check, LinearLayout.LayoutParams(ctx.dp(26), ctx.dp(26)))
         val bg = Ui.rounded(Ui.FOCUS_BG, r)
-        Ui.scaleOnFocus(row, 1.0f) { f ->
-            row.background = if (f) bg else null
-            t.setTextColor(if (f) Ui.ON_FOCUS else if (i == selected) Ui.TEXT else Ui.TEXT2)
-            check.setColorFilter(if (f) Ui.ON_FOCUS else Ui.TEXT)
+        bg.alpha = 0
+        row.background = bg
+        val idleText = if (i == selected) Ui.TEXT else Ui.TEXT2
+        val fx = Ui.FocusFx { f ->
+            bg.alpha = (255 * f).toInt()
+            t.setTextColor(Ui.blend(idleText, Ui.ON_FOCUS, f))
+            check.setColorFilter(Ui.blend(Ui.TEXT, Ui.ON_FOCUS, f))
         }
+        Ui.scaleOnFocus(row, 1.0f) { f -> fx.to(f) }
         t.setTextColor(if (i == selected) Ui.TEXT else Ui.TEXT2)
         row.setOnClickListener { onPick(i) }
         col.addView(row, LinearLayout.LayoutParams(Ui.MATCH, ctx.dp(60)).apply { bottomMargin = ctx.dp(4) })

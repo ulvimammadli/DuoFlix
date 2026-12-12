@@ -45,6 +45,8 @@ class PlayerActivity : Activity() {
 
     // control overlay
     private lateinit var controls: FrameLayout
+    private lateinit var topBar: View
+    private lateinit var bottomBar: View
     private lateinit var titleTv: TextView
     private lateinit var endsTv: TextView
     private lateinit var elapsedTv: TextView
@@ -363,6 +365,7 @@ class PlayerActivity : Activity() {
         endsTv = Ui.label(this, "", 16f, Ui.TEXT2)
         top.addView(endsTv)
         controls.addView(top, FrameLayout.LayoutParams(match, wrap, Gravity.TOP))
+        topBar = top
 
         // bottom: seek row + buttons
         val bottom = LinearLayout(this)
@@ -421,6 +424,7 @@ class PlayerActivity : Activity() {
         }
         bottom.addView(btnRow, LinearLayout.LayoutParams(match, wrap))
         controls.addView(bottom, FrameLayout.LayoutParams(match, wrap, Gravity.BOTTOM))
+        bottomBar = bottom
 
         root.addView(controls, FrameLayout.LayoutParams(match, match))
     }
@@ -439,11 +443,17 @@ class PlayerActivity : Activity() {
     private fun showControls(focus: View?) {
         controlsVisible = true
         controls.animate().cancel()
+        topBar.animate().cancel()
+        bottomBar.animate().cancel()
         if (controls.visibility != View.VISIBLE) {
             controls.alpha = 0f
+            topBar.translationY = -dp(28).toFloat()
+            bottomBar.translationY = dp(44).toFloat()
             controls.visibility = View.VISIBLE
         }
-        controls.animate().alpha(1f).setDuration(200).start()
+        controls.animate().alpha(1f).setStartDelay(0).setDuration(280).setInterpolator(Ui.EASE).start()
+        topBar.animate().translationY(0f).setStartDelay(0).setDuration(360).setInterpolator(Ui.EASE).start()
+        bottomBar.animate().translationY(0f).setStartDelay(0).setDuration(360).setInterpolator(Ui.EASE).start()
         layoutSubs(true) // lift subtitles clear of the bars
         if (focus != null) focus.requestFocus()
         updateControls()
@@ -455,9 +465,13 @@ class PlayerActivity : Activity() {
         controlsVisible = false
         handler.removeCallbacks(hideRunnable)
         controls.animate().cancel()
-        controls.animate().alpha(0f).setDuration(250).withEndAction {
+        topBar.animate().cancel()
+        bottomBar.animate().cancel()
+        controls.animate().alpha(0f).setStartDelay(0).setDuration(260).setInterpolator(Ui.EASE_IN).withEndAction {
             if (!controlsVisible) controls.visibility = View.GONE
         }.start()
+        topBar.animate().translationY(-dp(18).toFloat()).setStartDelay(0).setDuration(260).setInterpolator(Ui.EASE_IN).start()
+        bottomBar.animate().translationY(dp(30).toFloat()).setStartDelay(0).setDuration(260).setInterpolator(Ui.EASE_IN).start()
         layoutSubs(true)
     }
 

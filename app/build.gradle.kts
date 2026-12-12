@@ -12,8 +12,8 @@ android {
         minSdk = 29
         // Current Android target. USB/internal file access uses "All files access" (MANAGE_EXTERNAL_STORAGE).
         targetSdk = 34
-        versionCode = 7
-        versionName = "1.6"
+        versionCode = 8
+        versionName = "1.7"
     }
 
     signingConfigs {
@@ -23,6 +23,26 @@ android {
             storePassword = "android"
             keyAlias = "androiddebugkey"
             keyPassword = "android"
+        }
+    }
+
+    buildFeatures { buildConfig = true }
+
+    // "modern" targets current Android and needs "All files access" (granted in the TV's app permissions).
+    // "compat" targets Android 10 with legacy storage: no permission screen needed, works on every TV,
+    // but Android may show an "older version of Android" notice when installing it.
+    flavorDimensions += "storage"
+    productFlavors {
+        create("modern") {
+            dimension = "storage"
+            buildConfigField("boolean", "ALL_FILES", "true")
+        }
+        create("compat") {
+            dimension = "storage"
+            applicationIdSuffix = ".compat"
+            versionNameSuffix = "-compat"
+            targetSdk = 29
+            buildConfigField("boolean", "ALL_FILES", "false")
         }
     }
 

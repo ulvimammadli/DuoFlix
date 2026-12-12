@@ -30,6 +30,7 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
     private val scroll = ScrollView(act)
     private val rows = LinearLayout(act)
     private val navViews = ArrayList<TextView>()
+    private val navChips = ArrayList<Chip>()
     private val refreshers = ArrayList<() -> Unit>()
     private val panel = SidePanel(act)
     private val sections = listOf("Playback", "Subtitles", "Appearance", "File browser", "Storage", "About")
@@ -53,8 +54,11 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
             t.setPadding(act.dp(20), act.dp(14), act.dp(20), act.dp(14))
             t.isFocusable = true
             t.isClickable = true
+            val chip = Chip(t, act.dp(14).toFloat())
+            navChips.add(chip)
             t.setOnFocusChangeListener { _, f ->
                 focusedNav = if (f) i else if (focusedNav == i) -1 else focusedNav
+                chip.focus(f)
                 if (f && sel != i) select(i) else styleNav()
             }
             t.setOnClickListener { focusRows() }
@@ -113,15 +117,9 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
     }
 
     private fun styleNav() {
-        for ((i, t) in navViews.withIndex()) {
-            val focused = focusedNav == i
-            val selected = sel == i
-            t.background = when {
-                focused -> Ui.rounded(Ui.FOCUS_BG, act.dp(14).toFloat())
-                selected -> Ui.rounded(0x1FFFFFFF, act.dp(14).toFloat())
-                else -> null
-            }
-            t.setTextColor(if (focused) Ui.ON_FOCUS else if (selected) Ui.TEXT else Ui.TEXT2)
+        for ((i, c) in navChips.withIndex()) {
+            c.selected = sel == i
+            c.update()
         }
     }
 
@@ -137,6 +135,9 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
 
     private fun build() {
         rows.removeAllViews()
+        rows.alpha = 0f
+        rows.translationY = act.dp(12).toFloat()
+        rows.animate().alpha(1f).translationY(0f).setStartDelay(0).setDuration(240).setInterpolator(Ui.EASE).start()
         refreshers.clear()
         when (sel) {
             0 -> playback()
@@ -329,7 +330,7 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
                 Toast.makeText(act, "Open Settings > Apps > Duoflix > Permissions", Toast.LENGTH_LONG).show()
             }
         }
-        note("If the TV has no such screen, grant it once from a computer: adb shell appops set ${act.packageName} MANAGE_EXTERNAL_STORAGE allow")
+        note("On this TV: Settings > Apps > See all apps > Duoflix > Permissions > Files and media > Allow management of all files. If that option is missing, install the compatible build (Duoflix-compat.apk), or from a computer run: adb shell appops set ${act.packageName} MANAGE_EXTERNAL_STORAGE allow")
 
         heading("Detected storage")
         val list = Storage.list(act)
@@ -345,7 +346,7 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
 
     private fun about() {
         heading("Duoflix")
-        note("Version 1.6")
+        note("Version 1.7" + if (BuildConfig.ALL_FILES) "" else " (compatible build)")
         note("Watch movies with two subtitle languages at once, for example Polish and English, with lines that appear and disappear together.")
         heading("Remote tips")
         note("Player: OK pauses and shows controls. Left/Right scrub. Up/Down move between the seek bar and buttons. Menu opens subtitle settings. Back closes panels, then controls, then the player.")

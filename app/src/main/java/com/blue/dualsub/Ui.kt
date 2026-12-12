@@ -1,5 +1,7 @@
 package com.blue.dualsub
 
+import android.animation.ArgbEvaluator
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Outline
 import android.graphics.Typeface
@@ -8,6 +10,10 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
+import android.view.animation.OvershootInterpolator
+import android.view.animation.PathInterpolator
+import android.widget.HorizontalScrollView
+import android.widget.ScrollView
 import android.widget.ImageView
 import android.widget.TextView
 
@@ -76,34 +82,104 @@ object Ui {
             setColorFilter(tint)
         }
 
-    /** Scale-up + z-lift focus effect. */
-    fun scaleOnFocus(v: View, scale: Float = 1.06f, onChange: ((Boolean) -> Unit)? = null) {
-        v.isFocusable = true
-        v.setOnFocusChangeListener { view, has ->
-            view.animate()
-                .scaleX(if (has) scale else 1f)
-                .scaleY(if (has) scale else 1f)
-                .translationZ(if (has) 20f else 0f)
-                .setDuration(130)
-                .start()
-            onChange?.invoke(has)
+    /** Smooth "emphasized decelerate" curve used by all transitions. */
+    val EASE = PathInterpolator(0.2f, 0f, 0f, 1f)
+    val EASE_IN = PathInterpolator(0.4f, 0f, 1f, 1f)
+    private val argb = ArgbEvaluator()
+    private val pop = OvershootInterpolator(1.6f)
+
+    fun blend(from: Int, to: Int, f: Float): Int = argb.evaluate(f.coerceIn(0f, 1f), from, to) as Int
+
+    /** Drives a 0..1 "focus amount" with an eased animation; components blend colors/alpha from it. */
+    class FocusFx(private val onFrac: (Float) -> Unit) {
+        private var f = 0f
+        private var anim: ValueAnimator? = null
+
+        fun to(focused: Boolean) {
+            val t = if (focused) 1f else 0f
+            anim?.cancel()
+            anim = ValueAnimator.ofFloat(f, t).apply {
+                duration = if (focused) 180 else 220
+                interpolator = EASE
+                addUpdateListener {
+                    f = it.animatedValue as Float
+                    onFrac(f)
+                }
+                start()
+            }
+        }
+
+        /** Jump to a state without animating. */
+        fun snap(focused: Boolean) {
+            anim?.cancel()
+            f = if (focused) 1f else 0f
+            onFrac(f)
         }
     }
 
-    /** Rounded button. Primary = accent fill; secondary = glass. Focus = white fill, dark text. */
+    /**
+     * Lets scaled-up views draw past their parents' edges: clears clipping on the ancestors
+     * (up to the first scrolling container, which has to clip).
+     */
+    fun unclip(v: View) {
+        var p = v.parent
+        while (p is ViewGroup) {
+            if (p is ScrollView || p is HorizontalScrollView || p.javaClass.name.contains("RecyclerView")) {
+                p.clipChildren = false
+                p.clipToPadding = false
+                break
+            }
+            p.clipChildren = false
+            p.clipToPadding = false
+            p = p.parent
+        }
+    }
+
+    /** Spring-like scale-up with z-lift on focus, a small press dip on OK, and no clipping at the edges. */
+    fun scaleOnFocus(v: View, scale: Float = 1.06f, onChange: ((Boolean) -> Unit)? = null) {
+        v.isFocusable = true
+        v.setOnFocusChangeListener { view, has ->
+            if (has) unclip(view)
+            view.animate()
+                .setStartDelay(0)
+                .scaleX(if (has) scale else 1f)
+                .scaleY(if (has) scale else 1f)
+                .translationZ(if (has) 24f else 0f)
+                .setDuration(if (has) 260 else 180)
+                .setInterpolator(if (has && scale > 1.001f) pop else EASE)
+                .start()
+            onChange?.invoke(has)
+        }
+        if (scale > 1.001f) {
+            v.setOnKeyListener { view, keyCode, event ->
+                if (keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER || keyCode == android.view.KeyEvent.KEYCODE_ENTER) {
+                    val base = if (view.isFocused) scale else 1f
+                    if (event.action == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                        view.animate().setStartDelay(0).scaleX(base * 0.95f).scaleY(base * 0.95f).setDuration(90).setInterpolator(EASE).start()
+                    } else if (event.action == android.view.KeyEvent.ACTION_UP) {
+                        view.animate().setStartDelay(0).scaleX(base).scaleY(base).setDuration(200).setInterpolator(pop).start()
+                    }
+                }
+                false
+            }
+        }
+    }
+
+    /** Rounded button. Primary = accent fill; secondary = glass. Focus = fills to white, text turns dark. */
     fun pill(ctx: Context, text: String, primary: Boolean, sp: Float = 17f): TextView {
         val r = ctx.dp(40).toFloat()
         val t = label(ctx, text, sp, TEXT, medium)
         t.gravity = Gravity.CENTER
         t.setPadding(ctx.dp((sp * 1.6f).toInt()), ctx.dp((sp * 0.75f).toInt()), ctx.dp((sp * 1.6f).toInt()), ctx.dp((sp * 0.75f).toInt()))
-        val idle = rounded(if (primary) ACCENT else GLASS, r)
-        val focused = rounded(FOCUS_BG, r)
-        t.background = idle
+        val idle = if (primary) ACCENT else GLASS
+        val bg = rounded(idle, r)
+        t.background = bg
         t.isClickable = true
-        scaleOnFocus(t, 1.05f) { f ->
-            t.background = if (f) focused else idle
-            t.setTextColor(if (f) ON_FOCUS else TEXT)
+        val fx = FocusFx { f ->
+            bg.setColor(blend(idle, FOCUS_BG, f))
+            t.setTextColor(blend(TEXT, ON_FOCUS, f))
         }
+        scaleOnFocus(t, 1.07f) { f -> fx.to(f) }
         return t
     }
 }
@@ -129,4 +205,30 @@ object Fmt {
 
     fun pretty(name: String): String =
         name.substringBeforeLast('.').replace('.', ' ').replace('_', ' ').trim()
+}
+
+/** A text tab: shows a soft "selected" fill, and animates to a solid white fill while focused. */
+class Chip(private val tv: TextView, radius: Float) {
+    private val selD = Ui.rounded(0x33FFFFFF, radius)
+    private val focD = Ui.rounded(Ui.FOCUS_BG, radius)
+    var selected = false
+    var selectedText = Ui.TEXT
+    var idleText = Ui.TEXT2
+    private var frac = 0f
+    private val fx = Ui.FocusFx { frac = it; apply() }
+
+    init {
+        tv.background = android.graphics.drawable.LayerDrawable(arrayOf(selD, focD))
+        apply()
+    }
+
+    fun focus(f: Boolean) = fx.to(f)
+
+    fun update() = apply()
+
+    private fun apply() {
+        selD.alpha = if (selected) 255 else 0
+        focD.alpha = (255 * frac).toInt()
+        tv.setTextColor(Ui.blend(if (selected) selectedText else idleText, Ui.ON_FOCUS, frac))
+    }
 }

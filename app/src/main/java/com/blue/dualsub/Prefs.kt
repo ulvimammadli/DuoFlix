@@ -60,4 +60,23 @@ class Prefs(context: Context) {
         val p = resume(path)
         return if (p > 0 && durMs > 0) (p.toFloat() / durMs).coerceIn(0f, 1f) else 0f
     }
+
+    // ----- dual subtitle panel (Phase 3) -----
+
+    /** Vertical position, 0 = top of the screen, 100 = bottom. Falls back to the old top/bottom choice. */
+    fun ypos(i: Int) = sp.getInt("y$i", if (sp.getInt("pos$i", 1) == 0) 0 else 100)
+    fun setYpos(i: Int, v: Int) = sp.edit().putInt("y$i", v).apply()
+
+    /** Background opacity per subtitle; falls back to the old shared value. */
+    fun bg(i: Int) = sp.getInt("bg$i", bgPercent())
+    fun setBg(i: Int, v: Int) = sp.edit().putInt("bg$i", v).apply()
+
+    fun autoSync() = sp.getBoolean("autosync", true)
+    fun setAutoSync(v: Boolean) = sp.edit().putBoolean("autosync", v).apply()
+
+    fun resetSubtitleStyle() {
+        val e = sp.edit()
+        for (i in 0..1) for (k in listOf("en", "pos", "size", "color", "y", "bg")) e.remove(k + i)
+        e.remove("s1above").remove("bg").apply()
+    }
 }

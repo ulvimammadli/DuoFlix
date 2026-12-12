@@ -14,6 +14,13 @@ Plays video from a USB stick and draws two subtitle files at once (e.g. Polish +
 - Speed and audio-track side panels; Subtitles button opens the subtitle settings
 - Subtitles lift out of the way while the controls are visible; next video starts automatically
 
+## Version 1.3 (Phase 3: dual subtitles)
+- Subtitles button (or Menu key) opens a side panel with Primary / Secondary / Sync tabs
+- Per subtitle: on/off, file, font size, color, background opacity, vertical position (0-100%), timing
+- Live preview on the paused video while you adjust; the two subtitles are kept apart so they never overlap
+- Auto-sync: finds the offset and frame-rate difference between the two files and pairs lines so matching
+  dialogue appears and disappears together (SubtitleAligner.kt)
+
 ## Player remote
 - OK: pause / resume and show controls
 - Left / Right: show controls and scrub (hold = faster)

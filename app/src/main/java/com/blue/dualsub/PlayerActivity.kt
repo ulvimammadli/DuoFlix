@@ -1,7 +1,6 @@
 package com.blue.dualsub
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
@@ -15,7 +14,6 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
-import android.widget.ArrayAdapter
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
@@ -43,8 +41,7 @@ class PlayerActivity : Activity() {
     private lateinit var prefs: Prefs
     private lateinit var videoPath: String
     private lateinit var views: Array<TextView>
-    private lateinit var topBox: LinearLayout
-    private lateinit var bottomBox: LinearLayout
+    private lateinit var subLayer: FrameLayout
 
     // control overlay
     private lateinit var controls: FrameLayout
@@ -66,7 +63,14 @@ class PlayerActivity : Activity() {
     private val tracks = arrayOfNulls<List<Cue>>(2)
     private val names = arrayOf("", "")
     private val offsets = longArrayOf(0L, 0L) // ms; positive = subtitles appear later
-    private var menuOpen = false
+    private val display = arrayOfNulls<List<Cue>>(2) // aligned versions of tracks (null = use raw)
+    private var alignInfo = ""
+    private var alignJob = 0
+    private var previewActive = false
+    private var subInset = 0
+    private var subPanelOpen = false
+    private var resumeAfterPanel = false
+    private var subUi: SubtitlePanelUi? = null
     private var audioSel = -1
     private var controlsVisible = false
     private var pendingPos = -1L
@@ -76,6 +80,7 @@ class PlayerActivity : Activity() {
 
     private val speeds = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
     private val speedLabels = listOf("0.5x", "0.75x", "Normal", "1.25x", "1.5x", "2x")
+    private val preview = arrayOf("Cześć! Jak się masz?", "Hi! How are you?")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -93,14 +98,11 @@ class PlayerActivity : Activity() {
         root.addView(pv, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
         views = Array(2) { makeSubView() }
-        topBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
-        bottomBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
-        root.addView(topBox, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP).apply {
-            topMargin = dp(28); leftMargin = dp(64); rightMargin = dp(64)
-        })
-        root.addView(bottomBox, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM).apply {
-            bottomMargin = dp(36); leftMargin = dp(64); rightMargin = dp(64)
-        })
+        subLayer = FrameLayout(this)
+        root.addView(subLayer, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        for (v in views) {
+            subLayer.addView(v, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+        }
 
         buildControls(root)
 
@@ -113,8 +115,18 @@ class PlayerActivity : Activity() {
         panel = SidePanel(this)
         panel.onClosed = {
             controls.descendantFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS
-            opener?.requestFocus()
-            scheduleHide()
+            if (subPanelOpen) {
+                subPanelOpen = false
+                previewActive = false
+                subInset = 0
+                subUi = null
+                if (resumeAfterPanel) player.play()
+                layoutSubs(true)
+                showControls(subBtn)
+            } else {
+                opener?.requestFocus()
+                scheduleHide()
+            }
         }
         root.addView(panel, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         setContentView(root)
@@ -132,7 +144,7 @@ class PlayerActivity : Activity() {
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 playBtn.setIcon(if (playWhenReady) R.drawable.ic_pause else R.drawable.ic_play)
                 playBtn.setLabel("")
-                if (!playWhenReady) showControls(null)
+                if (!playWhenReady && !subPanelOpen) showControls(null)
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -171,6 +183,9 @@ class PlayerActivity : Activity() {
         names[1] = ""
         offsets[0] = 0L
         offsets[1] = 0L
+        display[0] = null
+        display[1] = null
+        alignInfo = "Load two subtitles to enable auto-sync."
         audioSel = -1
         pendingPos = -1L
         for (v in views) v.visibility = View.GONE
@@ -224,31 +239,76 @@ class PlayerActivity : Activity() {
                     Toast.makeText(this, "Could not read subtitles: ${File(path).name}", Toast.LENGTH_LONG).show()
                 } else if (File(path).name == names[i]) {
                     tracks[i] = cues
+                    tryAlign()
                 }
             }
         }.start()
     }
 
     private fun applyStyle() {
-        val alpha = prefs.bgPercent() * 255 / 100
         for (i in 0..1) {
             views[i].textSize = prefs.size(i).toFloat()
             views[i].setTextColor(COLORS[prefs.color(i)].second)
-            views[i].setBackgroundColor(Color.argb(alpha, 0, 0, 0))
+            views[i].setBackgroundColor(Color.argb(prefs.bg(i) * 255 / 100, 0, 0, 0))
         }
-        relayout()
+        layoutSubs(false)
     }
 
-    private fun relayout() {
-        topBox.removeAllViews()
-        bottomBox.removeAllViews()
-        val order = if (prefs.sub1Above()) listOf(0, 1) else listOf(1, 0)
-        for (i in order) {
-            val box = if (prefs.position(i) == 0) topBox else bottomBox
-            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            lp.gravity = Gravity.CENTER_HORIZONTAL
-            lp.topMargin = dp(2)
-            box.addView(views[i], lp)
+    /**
+     * Places the visible subtitles by their vertical position (0 = top, 100 = bottom) inside the free
+     * band of the screen, and pushes them apart so they never overlap when there is room.
+     */
+    private fun layoutSubs(animate: Boolean) {
+        val w = subLayer.width
+        val h = subLayer.height
+        if (w == 0 || h == 0) {
+            subLayer.post { layoutSubs(false) }
+            return
+        }
+        val side = dp(64)
+        val availW = (w - 2 * side - subInset).coerceAtLeast(dp(200))
+        val top = if (controlsVisible) dp(100) else dp(20)
+        val bottom = h - (if (controlsVisible) dp(215) else dp(30))
+
+        class Slot(val i: Int, val hgt: Int, var y: Int)
+        val slots = ArrayList<Slot>()
+        for (i in 0..1) {
+            val v = views[i]
+            if (v.visibility != View.VISIBLE) continue
+            val lp = v.layoutParams as FrameLayout.LayoutParams
+            if (lp.leftMargin != side || lp.rightMargin != side + subInset) {
+                lp.leftMargin = side
+                lp.rightMargin = side + subInset
+                v.layoutParams = lp
+            }
+            v.maxWidth = availW
+            v.measure(
+                View.MeasureSpec.makeMeasureSpec(availW, View.MeasureSpec.AT_MOST),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+            )
+            val hgt = v.measuredHeight
+            val bottomEdge = top + (prefs.ypos(i) / 100f * (bottom - top)).toInt()
+            val y = (bottomEdge - hgt).coerceIn(top, maxOf(top, bottom - hgt))
+            slots.add(Slot(i, hgt, y))
+        }
+        if (slots.size == 2) {
+            val order = slots.sortedWith(compareBy<Slot>({ prefs.ypos(it.i) }, { if (prefs.sub1Above()) it.i else -it.i }))
+            val up = order[0]
+            val lo = order[1]
+            val overlap = up.y + up.hgt + dp(6) - lo.y
+            if (overlap > 0) {
+                val room = bottom - (lo.y + lo.hgt)
+                val down = minOf(overlap, maxOf(0, room))
+                lo.y += down
+                val rem = overlap - down
+                if (rem > 0) up.y = maxOf(top, up.y - rem)
+            }
+        }
+        for (s in slots) {
+            val v = views[s.i]
+            v.animate().cancel()
+            if (animate) v.animate().translationY(s.y.toFloat()).setDuration(180).start()
+            else v.translationY = s.y.toFloat()
         }
     }
 
@@ -325,7 +385,7 @@ class PlayerActivity : Activity() {
         nextBtn.setOnClickListener { playIndex(plIndex + 1) }
         speedBtn.setOnClickListener { openSpeedPanel(speedBtn) }
         audioBtn.setOnClickListener { openAudioPanel(audioBtn) }
-        subBtn.setOnClickListener { showMenu() }
+        subBtn.setOnClickListener { openSubtitlePanel() }
 
         fun gap(b: View) = LinearLayout.LayoutParams(wrap, wrap).apply { rightMargin = dp(16) }
         for (b in listOf(playBtn, rewBtn, fwdBtn, prevBtn, nextBtn)) btnRow.addView(b, gap(b))
@@ -340,7 +400,7 @@ class PlayerActivity : Activity() {
     }
 
     private val hideRunnable = Runnable {
-        if (player.playWhenReady && !panel.isOpen && !menuOpen && pendingPos < 0) hideControls() else scheduleHide()
+        if (player.playWhenReady && !panel.isOpen && pendingPos < 0) hideControls() else scheduleHide()
     }
 
     private fun scheduleHide() {
@@ -356,9 +416,7 @@ class PlayerActivity : Activity() {
             controls.visibility = View.VISIBLE
         }
         controls.animate().alpha(1f).setDuration(200).start()
-        // lift subtitles clear of the bars
-        bottomBox.animate().translationY(-dp(190).toFloat()).setDuration(200).start()
-        topBox.animate().translationY(dp(70).toFloat()).setDuration(200).start()
+        layoutSubs(true) // lift subtitles clear of the bars
         if (focus != null) focus.requestFocus()
         updateControls()
         scheduleHide()
@@ -372,8 +430,7 @@ class PlayerActivity : Activity() {
         controls.animate().alpha(0f).setDuration(250).withEndAction {
             if (!controlsVisible) controls.visibility = View.GONE
         }.start()
-        bottomBox.animate().translationY(0f).setDuration(250).start()
-        topBox.animate().translationY(0f).setDuration(250).start()
+        layoutSubs(true)
     }
 
     private fun updateControls() {
@@ -480,17 +537,20 @@ class PlayerActivity : Activity() {
     private val ticker = object : Runnable {
         override fun run() {
             val pos = player.currentPosition
+            var changed = false
             for (i in 0..1) {
                 val v = views[i]
-                val cues = tracks[i]
+                val cues = display[i] ?: tracks[i]
                 val cue = if (cues != null && prefs.enabled(i)) SubtitleParser.cueAt(cues, pos - offsets[i]) else null
-                if (cue == null) {
-                    if (v.visibility != View.GONE) v.visibility = View.GONE
+                val text: String? = cue?.text ?: if (previewActive && prefs.enabled(i)) preview[i] else null
+                if (text == null) {
+                    if (v.visibility != View.GONE) { v.visibility = View.GONE; changed = true }
                 } else {
-                    if (v.text.toString() != cue.text) v.text = cue.text
-                    if (v.visibility != View.VISIBLE) v.visibility = View.VISIBLE
+                    if (v.text.toString() != text) { v.text = text; changed = true }
+                    if (v.visibility != View.VISIBLE) { v.visibility = View.VISIBLE; changed = true }
                 }
             }
+            if (changed) layoutSubs(false)
             updateControls()
             handler.postDelayed(this, 100)
         }
@@ -538,6 +598,8 @@ class PlayerActivity : Activity() {
         val down = e.action == KeyEvent.ACTION_DOWN
         val rep = e.repeatCount
 
+        if (panel.isOpen) return super.dispatchKeyEvent(e)
+
         // media keys work everywhere
         when (code) {
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
@@ -550,10 +612,8 @@ class PlayerActivity : Activity() {
             KeyEvent.KEYCODE_MEDIA_REWIND -> { if (down) { showControls(null); scrub(-10_000L) }; return true }
             KeyEvent.KEYCODE_MEDIA_NEXT -> { if (down && rep == 0) playIndex(plIndex + 1); return true }
             KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { if (down && rep == 0) playIndex(plIndex - 1); return true }
-            KeyEvent.KEYCODE_MENU -> { if (down && rep == 0 && !menuOpen) showMenu(); return true }
+            KeyEvent.KEYCODE_MENU -> { if (down && rep == 0) openSubtitlePanel(); return true }
         }
-
-        if (panel.isOpen) return super.dispatchKeyEvent(e)
 
         val dpad = code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER ||
             code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT ||
@@ -579,105 +639,97 @@ class PlayerActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         when {
-            panel.isOpen -> panel.hide()
+            panel.isOpen -> panel.back()
             controlsVisible -> hideControls()
             else -> super.onBackPressed()
         }
     }
 
-    // ---------- subtitle settings menu (replaced by the dual-subtitle panel in Phase 3) ----------
+    // ---------- dual subtitle panel ----------
 
-    private fun simple(label: () -> String, act: () -> Unit) = Item(label) { act() }
+    private val subHost = object : SubHost {
+        override val prefs: Prefs get() = this@PlayerActivity.prefs
+        override fun trackName(i: Int) = names[i]
+        override fun offset(i: Int) = offsets[i]
+        override fun setOffset(i: Int, ms: Long) { offsets[i] = ms }
 
-    private fun fmtOffset(ms: Long) = String.format(Locale.US, "%+.1f s", ms / 1000.0)
+        override fun subtitleFiles(): List<File> {
+            val dir = File(videoPath).parentFile
+            return dir?.listFiles { f -> f.isFile && Media.isSub(f) }?.sortedBy { it.name.lowercase() } ?: emptyList()
+        }
 
-    private fun showMenu() {
-        if (menuOpen) return
-        menuOpen = true
-        val wasPlaying = player.playWhenReady
+        override fun setTrackFile(i: Int, f: File?) {
+            tracks[i] = null
+            display[0] = null
+            display[1] = null
+            offsets[i] = 0L
+            names[i] = f?.name ?: ""
+            if (f != null) loadSub(i, f.absolutePath) else tryAlign()
+        }
+
+        override fun alignStatus() = alignInfo
+
+        override fun setAutoSync(on: Boolean) = tryAlign()
+
+        override fun swapTracks() {
+            val t = tracks[0]; tracks[0] = tracks[1]; tracks[1] = t
+            val n = names[0]; names[0] = names[1]; names[1] = n
+            val o = offsets[0]; offsets[0] = offsets[1]; offsets[1] = o
+            tryAlign()
+        }
+
+        override fun resetStyle() {
+            prefs.resetSubtitleStyle()
+            applyStyle()
+        }
+
+        override fun changed() = applyStyle()
+    }
+
+    private fun openSubtitlePanel() {
+        if (panel.isOpen) return
+        subPanelOpen = true
+        resumeAfterPanel = player.playWhenReady
         player.pause()
-
-        val items = ArrayList<Item>()
-        for (i in 0..1) {
-            if (tracks[i] == null) continue
-            val n = i + 1
-            items.add(simple({ "Sub $n (${names[i]}): " + if (prefs.enabled(i)) "ON" else "OFF" }) {
-                prefs.setEnabled(i, !prefs.enabled(i))
-            })
-            items.add(simple({ "Sub $n position: " + if (prefs.position(i) == 0) "TOP" else "BOTTOM" }) {
-                prefs.setPosition(i, 1 - prefs.position(i))
-            })
-            items.add(simple({ "Sub $n size: ${prefs.size(i)}" }) {
-                val idx = SIZES.indexOf(prefs.size(i))
-                prefs.setSize(i, SIZES[(idx + 1) % SIZES.size])
-            })
-            items.add(simple({ "Sub $n color: ${COLORS[prefs.color(i)].first}" }) {
-                prefs.setColor(i, (prefs.color(i) + 1) % COLORS.size)
-            })
-            items.add(Item({ "Sub $n timing: ${fmtOffset(offsets[i])}   >" }) { refresh -> showOffset(i, refresh) })
-        }
-        items.add(simple({ "Same position, order: " + if (prefs.sub1Above()) "Sub 1 above Sub 2" else "Sub 2 above Sub 1" }) {
-            prefs.setSub1Above(!prefs.sub1Above())
-        })
-        items.add(simple({ "Subtitle background: ${prefs.bgPercent()}%" }) {
-            val idx = BG_PERCENTS.indexOf(prefs.bgPercent())
-            prefs.setBgPercent(BG_PERCENTS[(idx + 1) % BG_PERCENTS.size])
-        })
-
-        listDialog(
-            title = { "Subtitles  (Back = close)" },
-            items = items,
-            onChange = { applyStyle() },
-            onClose = {
-                menuOpen = false
-                if (wasPlaying) player.play()
-                scheduleHide()
-            }
-        )
+        hideControls()
+        previewActive = true
+        subInset = dp(480)
+        opener = subBtn
+        val ui = SubtitlePanelUi(this, subHost)
+        subUi = ui
+        panel.show("", ui.root, ui.firstFocus(), 470, 0x22000000)
+        panel.backHandler = { ui.back() }
+        layoutSubs(true)
     }
 
-    private fun showOffset(i: Int, refreshParent: () -> Unit) {
-        fun step(label: String, d: Long) = simple({ label }) { offsets[i] += d }
-        listDialog(
-            title = { "Sub ${i + 1} timing: ${fmtOffset(offsets[i])}  (+ = later)" },
-            items = listOf(
-                step("Later  +0.1 s", 100), step("Earlier  -0.1 s", -100),
-                step("Later  +0.5 s", 500), step("Earlier  -0.5 s", -500),
-                step("Later  +2 s", 2000), step("Earlier  -2 s", -2000),
-                simple({ "Reset to 0" }) { offsets[i] = 0L }
-            ),
-            onClose = refreshParent
-        )
-    }
-
-    /** Dialog whose list stays open and refreshes in place after each click. */
-    private fun listDialog(
-        title: () -> String,
-        items: List<Item>,
-        onChange: () -> Unit = {},
-        onClose: () -> Unit = {}
-    ) {
-        val adapter = object : ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, ArrayList<String>()) {
-            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
-                val v = super.getView(position, convertView, parent) as TextView
-                v.textSize = 20f
-                return v
+    /** (Re)computes the line-by-line alignment of the two subtitle files in the background. */
+    private fun tryAlign() {
+        display[0] = null
+        display[1] = null
+        val a = tracks[0]
+        val b = tracks[1]
+        alignJob++
+        val job = alignJob
+        when {
+            a == null || b == null -> alignInfo = "Load two subtitle files to enable auto-sync."
+            !prefs.autoSync() -> alignInfo = "Auto-sync is off. The two files are shown independently."
+            else -> {
+                alignInfo = "Analyzing the two subtitle files…"
+                Thread {
+                    val r = try { SubtitleAligner.align(a, b) } catch (e: Exception) { null }
+                    runOnUiThread {
+                        if (job == alignJob) {
+                            if (r != null && r.aligned) {
+                                display[0] = r.a
+                                display[1] = r.b
+                            }
+                            alignInfo = r?.summary ?: "Alignment failed. The files are shown independently."
+                            subUi?.updateStatus()
+                        }
+                    }
+                }.start()
             }
         }
-        adapter.addAll(items.map { it.label() })
-        val dialog = AlertDialog.Builder(this).setTitle(title()).setAdapter(adapter, null).create()
-        val refresh = {
-            adapter.clear()
-            adapter.addAll(items.map { it.label() })
-            adapter.notifyDataSetChanged()
-            dialog.setTitle(title())
-        }
-        dialog.setOnDismissListener { onClose() }
-        dialog.show()
-        dialog.listView.setOnItemClickListener { _, _, pos, _ ->
-            items[pos].action { refresh() }
-            onChange()
-            refresh()
-        }
+        subUi?.updateStatus()
     }
 }

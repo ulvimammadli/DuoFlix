@@ -146,12 +146,13 @@ class SeekBarView(ctx: Context) : View(ctx) {
 
 /** Right-hand slide-in panel (speed, audio, and later the dual-subtitle settings). */
 class SidePanel(ctx: Context) : FrameLayout(ctx) {
-    private val panelW = ctx.dp(440)
+    private var panelW = ctx.dp(440)
     private val card = LinearLayout(ctx)
     private val titleTv = Ui.label(ctx, "", 26f, Ui.TEXT, Ui.medium)
     private val body = ScrollView(ctx)
     private var closing = false
     var onClosed: (() -> Unit)? = null
+    var backHandler: (() -> Boolean)? = null
 
     val isOpen: Boolean get() = visibility == View.VISIBLE && !closing
 
@@ -165,7 +166,7 @@ class SidePanel(ctx: Context) : FrameLayout(ctx) {
             setColor(0xF2121218.toInt())
             cornerRadii = floatArrayOf(r, r, 0f, 0f, 0f, 0f, r, r)
         }
-        card.setPadding(ctx.dp(32), ctx.dp(40), ctx.dp(24), ctx.dp(24))
+        card.setPadding(ctx.dp(32), ctx.dp(28), ctx.dp(24), ctx.dp(16))
         card.addView(titleTv, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP).apply { bottomMargin = ctx.dp(18) })
         body.isVerticalScrollBarEnabled = false
         body.clipChildren = false
@@ -173,8 +174,19 @@ class SidePanel(ctx: Context) : FrameLayout(ctx) {
         addView(card, LayoutParams(panelW, Ui.MATCH, Gravity.END))
     }
 
-    fun show(title: String, content: View, focus: View?) {
+    /** Back inside the panel first goes to the previous level (if any), then closes it. */
+    fun back() {
+        if (backHandler?.invoke() == true) return
+        hide()
+    }
+
+    fun show(title: String, content: View, focus: View?, widthDp: Int = 440, scrim: Int = 0x80000000.toInt()) {
+        panelW = context.dp(widthDp)
+        card.layoutParams = LayoutParams(panelW, Ui.MATCH, Gravity.END)
+        setBackgroundColor(scrim)
+        backHandler = null
         titleTv.text = title
+        titleTv.visibility = if (title.isEmpty()) View.GONE else View.VISIBLE
         body.removeAllViews()
         body.addView(content, FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
         closing = false

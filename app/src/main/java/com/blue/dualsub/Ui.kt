@@ -3,7 +3,13 @@ package com.blue.dualsub
 import android.animation.ArgbEvaluator
 import android.animation.ValueAnimator
 import android.content.Context
+import android.graphics.Canvas
+import android.graphics.ColorFilter
 import android.graphics.Outline
+import android.graphics.Paint
+import android.graphics.PixelFormat
+import android.graphics.RectF
+import android.graphics.drawable.Drawable
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
@@ -150,36 +156,47 @@ object Ui {
                 .start()
             onChange?.invoke(has)
         }
-        if (scale > 1.001f) {
-            v.setOnKeyListener { view, keyCode, event ->
-                if (keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER || keyCode == android.view.KeyEvent.KEYCODE_ENTER) {
-                    val base = if (view.isFocused) scale else 1f
-                    if (event.action == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-                        view.animate().setStartDelay(0).scaleX(base * 0.95f).scaleY(base * 0.95f).setDuration(90).setInterpolator(EASE).start()
-                    } else if (event.action == android.view.KeyEvent.ACTION_UP) {
-                        view.animate().setStartDelay(0).scaleX(base).scaleY(base).setDuration(200).setInterpolator(pop).start()
-                    }
+        if (scale > 1.001f) pressDip(v, scale)
+    }
+
+    /** A small "dip" when OK is pressed. It only shrinks the view, so it can never be clipped. */
+    fun pressDip(v: View, restScale: Float = 1f) {
+        v.setOnKeyListener { view, keyCode, event ->
+            if (keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER || keyCode == android.view.KeyEvent.KEYCODE_ENTER) {
+                val base = if (view.isFocused) restScale else 1f
+                if (event.action == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                    view.animate().setStartDelay(0).scaleX(base * 0.95f).scaleY(base * 0.95f).setDuration(90).setInterpolator(EASE).start()
+                } else if (event.action == android.view.KeyEvent.ACTION_UP) {
+                    view.animate().setStartDelay(0).scaleX(base).scaleY(base).setDuration(200).setInterpolator(pop).start()
                 }
-                false
             }
+            false
         }
     }
 
     /** Rounded button. Primary = accent fill; secondary = glass. Focus = fills to white, text turns dark. */
     fun pill(ctx: Context, text: String, primary: Boolean, sp: Float = 17f): TextView {
         val r = ctx.dp(40).toFloat()
+        val grow = ctx.dp(6)
         val t = label(ctx, text, sp, TEXT, medium)
         t.gravity = Gravity.CENTER
-        t.setPadding(ctx.dp((sp * 1.6f).toInt()), ctx.dp((sp * 0.75f).toInt()), ctx.dp((sp * 1.6f).toInt()), ctx.dp((sp * 0.75f).toInt()))
+        // the extra padding is room for the fill to grow into, so the focused button is never cut off
+        t.setPadding(
+            ctx.dp((sp * 1.6f).toInt()) + grow, ctx.dp((sp * 0.75f).toInt()) + grow,
+            ctx.dp((sp * 1.6f).toInt()) + grow, ctx.dp((sp * 0.75f).toInt()) + grow
+        )
         val idle = if (primary) ACCENT else GLASS
-        val bg = rounded(idle, r)
+        val bg = GrowFill(r + grow, false, grow.toFloat())
+        bg.color = idle
         t.background = bg
         t.isClickable = true
         val fx = FocusFx { f ->
-            bg.setColor(blend(idle, FOCUS_BG, f))
+            bg.grow = f
+            bg.color = blend(idle, FOCUS_BG, f)
             t.setTextColor(blend(TEXT, ON_FOCUS, f))
         }
-        scaleOnFocus(t, 1.07f) { f -> fx.to(f) }
+        scaleOnFocus(t, 1.0f) { f -> fx.to(f) }
+        pressDip(t)
         return t
     }
 }
@@ -231,4 +248,33 @@ class Chip(private val tv: TextView, radius: Float) {
         focD.alpha = (255 * frac).toInt()
         tv.setTextColor(Ui.blend(if (selected) selectedText else idleText, Ui.ON_FOCUS, frac))
     }
+}
+
+/**
+ * A rounded or oval fill that "grows" from slightly inset to the full size of the view.
+ * Because the growth stays inside the view's own bounds, nothing around it can clip it.
+ */
+class GrowFill(private val radius: Float, private val oval: Boolean, private val maxInset: Float) : Drawable() {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val rect = RectF()
+
+    var color: Int = 0
+        set(v) { field = v; invalidateSelf() }
+
+    /** 0 = resting size, 1 = fully grown. */
+    var grow: Float = 0f
+        set(v) { field = v; invalidateSelf() }
+
+    override fun draw(canvas: Canvas) {
+        val b = bounds
+        val inset = maxInset * (1f - grow.coerceIn(0f, 1f))
+        rect.set(b.left + inset, b.top + inset, b.right - inset, b.bottom - inset)
+        paint.color = color
+        if (oval) canvas.drawOval(rect, paint) else canvas.drawRoundRect(rect, radius, radius, paint)
+    }
+
+    override fun setAlpha(alpha: Int) { paint.alpha = alpha }
+    override fun setColorFilter(colorFilter: ColorFilter?) { paint.colorFilter = colorFilter }
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
 }

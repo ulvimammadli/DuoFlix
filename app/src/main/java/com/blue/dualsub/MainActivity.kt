@@ -77,52 +77,87 @@ class MainActivity : Activity() {
         root.addView(rail, FrameLayout.LayoutParams(dp(88), Ui.MATCH))
         setContentView(root)
 
-        window.decorView.viewTreeObserver.addOnGlobalFocusChangeListener { _, newFocus ->
+        window.decorView.viewTreeObserver.addOnGlobalFocusChangeListener { oldFocus, newFocus ->
             rail.setExpanded(newFocus != null && inRail(newFocus))
+            if (current >= 0) screens[current].onFocusMoved(oldFocus, newFocus)
         }
 
-        val start = (savedInstanceState?.getInt("section") ?: 0).coerceIn(0, screens.size - 1)
+        var start = savedInstanceState?.getInt("section") ?: 0
+        val restoring = AppState.restoreSection >= 0
+        if (restoring) {
+            start = AppState.restoreSection
+            AppState.restoreSection = -1
+        }
+        start = start.coerceIn(0, screens.size - 1)
         select(start)
-        if (savedInstanceState != null) content.post { focusContent() }
+        if (savedInstanceState != null || restoring) content.post { focusContent() }
         if (!hasStoragePermission()) requestStorage()
         handler.postDelayed(poll, 1500)
     }
 
     // ---------- storage ----------
 
-    /** Android 11+ needs "All files access" to read USB drives and subtitle files by path. */
-    fun hasStoragePermission(): Boolean =
-        if (BuildConfig.ALL_FILES && Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager()
+    private fun runtimeGranted(): Boolean =
+        if (Build.VERSION.SDK_INT >= 33) checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED
         else checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
 
+    private fun allFilesGranted(): Boolean =
+        BuildConfig.ALL_FILES && Build.VERSION.SDK_INT >= 30 && Environment.isExternalStorageManager()
+
+    /** True once the app can read videos (and, normally, subtitles) from storage. */
+    fun hasStoragePermission(): Boolean = allFilesGranted() || runtimeGranted()
+
+    /** True when nothing limits file access (All files access, or the compatible build). */
+    fun hasFullAccess(): Boolean = allFilesGranted() || (!BuildConfig.ALL_FILES && runtimeGranted())
+
+    /**
+     * Asks for access. First the normal system permission dialog (photos, media and files). If that was already
+     * answered, it opens the TV's settings so "All files access" can be switched on.
+     */
     fun requestStorage() {
-        if (BuildConfig.ALL_FILES && Build.VERSION.SDK_INT >= 30) {
-            try {
-                startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")))
-                return
-            } catch (e: Exception) {
-                // try the general page next
-            }
-            try {
-                startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
-                return
-            } catch (e: Exception) {
-                // this TV has no such settings page
-            }
-            showAccessHelp()
-        } else {
-            requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE), 1)
+        val runtimePerms = if (Build.VERSION.SDK_INT >= 33) arrayOf(Manifest.permission.READ_MEDIA_VIDEO)
+        else arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+        if (!runtimeGranted() && (!prefs.askedRuntime() || !BuildConfig.ALL_FILES)) {
+            prefs.setAskedRuntime(true)
+            requestPermissions(runtimePerms, 1)
+            return
         }
+        if (BuildConfig.ALL_FILES && Build.VERSION.SDK_INT >= 30) openAllFilesSettings()
+    }
+
+    /** Tries every way a TV might offer the "All files access" switch, then falls back to instructions. */
+    fun openAllFilesSettings() {
+        val pkg = Uri.parse("package:$packageName")
+        val attempts = listOf(
+            Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, pkg),
+            Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),
+            Intent("android.intent.action.MANAGE_APP_PERMISSIONS").putExtra(Intent.EXTRA_PACKAGE_NAME, packageName)
+        )
+        for ((i, intent) in attempts.withIndex()) {
+            try {
+                startActivity(intent)
+                if (i == 2) {
+                    android.widget.Toast.makeText(
+                        this, "Open Files and media > Allow management of all files", android.widget.Toast.LENGTH_LONG
+                    ).show()
+                }
+                return
+            } catch (e: Exception) {
+                // try the next one
+            }
+        }
+        showAccessHelp()
     }
 
     /** Shown when the TV has no direct "All files access" screen: explains the manual route. */
     private fun showAccessHelp() {
         AlertDialog.Builder(this)
-            .setTitle("Allow access to files")
+            .setTitle("Full file access")
             .setMessage(
-                "Turn it on in the TV settings:\n" +
+                "Duoflix already reads videos with normal media access. If some videos or subtitle files are missing, " +
+                    "turn on full access in the TV settings:\n" +
                     "Settings > Apps > See all apps > Duoflix > Permissions > Files and media > Allow management of all files.\n\n" +
-                    "If that option is not there, install the compatible build (Duoflix-compat.apk) instead, " +
+                    "If that option is not there, install the compatible build (Duoflix-compat.apk), " +
                     "or grant it once from a computer:\n" +
                     "adb shell appops set $packageName MANAGE_EXTERNAL_STORAGE allow"
             )
@@ -182,7 +217,7 @@ class MainActivity : Activity() {
     private fun onRailFocus(i: Int) {
         switchRunnable?.let { handler.removeCallbacks(it) }
         if (i == current) return
-        val r = Runnable { select(i) }
+        val r = Runnable { if (rail.itemView(i).hasFocus()) select(i) }
         switchRunnable = r
         handler.postDelayed(r, 140)
     }

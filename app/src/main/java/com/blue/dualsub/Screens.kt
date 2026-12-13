@@ -28,6 +28,8 @@ abstract class Screen(val act: MainActivity) {
     open fun isModal(): Boolean = false
     /** A view to focus when the content gets focus (instead of the first focusable one). */
     open fun preferredFocus(): View? = null
+    /** Called whenever focus moves anywhere in the window. */
+    open fun onFocusMoved(old: View?, new: View?) {}
 }
 
 private val SORT_NAMES = listOf("Name", "Date", "Size")
@@ -214,7 +216,7 @@ class HomeScreen(act: MainActivity) : Screen(act) {
         val d = if (item != null) Meta.duration(item.path) else 0L
         val pos = if (item != null) act.prefs.resume(item.path) else 0L
         val meta = when {
-            noPerm -> "Duoflix reads videos and subtitle files from your USB drives and internal storage. Turn on \"All files access\" for Duoflix."
+            noPerm -> "Duoflix needs permission to read videos and subtitle files from your USB drives and storage. Press Grant access and choose Allow."
             item == null -> "Plug in a USB drive with movies and subtitles, then pick a video."
             resuming && d > pos -> "${Fmt.time(d - pos)} left  ·  ${Fmt.size(item.size)}"
             d > 0 -> "${Fmt.time(d)}  ·  ${Fmt.size(item.size)}"
@@ -336,7 +338,11 @@ abstract class GridScreen(
         sortPill.text = "Sort: " + SORT_NAMES[act.prefs.sort()]
         countTv.text = if (list.isEmpty()) "" else "${list.size} videos"
         if (list.isEmpty()) {
-            if (Library.scanning || !Library.loaded) empty.set("Scanning storage…", "") else empty.set(emptyTitle, emptySub)
+            if (Library.scanning || !Library.loaded) empty.set("Scanning storage…", "")
+            else empty.set(
+                emptyTitle,
+                emptySub + if (!act.hasFullAccess() && act.hasStoragePermission()) "\n\nVideos still missing? Open Settings > Storage and turn on full file access." else ""
+            )
             empty.visibility = View.VISIBLE
             grid.visibility = View.INVISIBLE
         } else {

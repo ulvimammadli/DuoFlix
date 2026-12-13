@@ -12,8 +12,8 @@ android {
         minSdk = 29
         // Current Android target. USB/internal file access uses "All files access" (MANAGE_EXTERNAL_STORAGE).
         targetSdk = 34
-        versionCode = 8
-        versionName = "1.7"
+        versionCode = 9
+        versionName = "1.8"
     }
 
     signingConfigs {

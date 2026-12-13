@@ -28,8 +28,8 @@ class CtlButton(
     private val icon: ImageView
     private val labelTv: TextView
     private val circle = FrameLayout(ctx)
-    private val idleBg = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0x26FFFFFF) }
-    private val focusBg = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Ui.FOCUS_BG) }
+    private val growPx = ctx.dp(7)
+    private val fill = GrowFill(0f, true, growPx.toFloat()).apply { color = 0x26FFFFFF }
     private val badgeTv: TextView?
 
     init {
@@ -41,7 +41,7 @@ class CtlButton(
 
         val d = ctx.dp(if (big) 70 else 58)
         val iconSize = ctx.dp(if (big) 38 else 30)
-        circle.background = idleBg
+        circle.background = fill
         icon = Ui.icon(ctx, iconRes, Color.WHITE)
         circle.addView(icon, FrameLayout.LayoutParams(iconSize, iconSize, Gravity.CENTER))
         if (badge != null) {
@@ -51,7 +51,7 @@ class CtlButton(
         } else {
             badgeTv = null
         }
-        addView(circle, LayoutParams(d, d))
+        addView(circle, LayoutParams(d + 2 * growPx, d + 2 * growPx))
 
         labelTv = Ui.label(ctx, label, 13f, Ui.TEXT2, Ui.medium)
         labelTv.gravity = Gravity.CENTER
@@ -61,13 +61,17 @@ class CtlButton(
         addView(labelTv, LayoutParams(ctx.dp(96), Ui.WRAP))
 
         val fx = Ui.FocusFx { f ->
-            idleBg.setColor(Ui.blend(0x26FFFFFF, Ui.FOCUS_BG, f))
+            fill.grow = f
+            fill.color = Ui.blend(0x26FFFFFF, Ui.FOCUS_BG, f)
+            icon.scaleX = 1f + 0.1f * f
+            icon.scaleY = 1f + 0.1f * f
             val c = Ui.blend(Color.WHITE, Ui.ON_FOCUS, f)
             icon.setColorFilter(c)
             badgeTv?.setTextColor(c)
             labelTv.setTextColor(Ui.blend(Ui.TEXT2, Ui.TEXT, f))
         }
-        Ui.scaleOnFocus(this, 1.14f) { f -> fx.to(f) }
+        Ui.scaleOnFocus(this, 1.0f) { f -> fx.to(f) }
+        Ui.pressDip(this)
     }
 
     fun setIcon(res: Int) = icon.setImageResource(res)

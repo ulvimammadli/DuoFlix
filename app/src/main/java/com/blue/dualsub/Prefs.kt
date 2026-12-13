@@ -123,6 +123,9 @@ class Prefs(context: Context) {
     fun setSavedSubs(path: String, a: String?, b: String?) =
         sp.edit().putString("subs:$path", (a ?: "") + "|" + (b ?: "")).apply()
 
+    fun askedRuntime() = sp.getBoolean("asked_runtime", false)
+    fun setAskedRuntime(v: Boolean) = sp.edit().putBoolean("asked_runtime", v).apply()
+
     fun scanInternal() = sp.getBoolean("scaninternal", true)
     fun setScanInternal(v: Boolean) = sp.edit().putBoolean("scaninternal", v).apply()
 }

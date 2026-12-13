@@ -17,6 +17,11 @@ object SettingsState {
     var row = -1
 }
 
+/** Set just before the activity restarts itself for a theme change, so it reopens on the same screen. */
+object AppState {
+    var restoreSection = -1
+}
+
 /**
  * Two-pane settings: sections on the left, settings on the right.
  * OK on a setting opens a list to choose from; Left goes back to the section list (nothing changes by
@@ -59,7 +64,7 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
             t.setOnFocusChangeListener { _, f ->
                 focusedNav = if (f) i else if (focusedNav == i) -1 else focusedNav
                 chip.focus(f)
-                if (f && sel != i) select(i) else styleNav()
+                styleNav()
             }
             t.setOnClickListener { focusRows() }
             navViews.add(t)
@@ -89,6 +94,17 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
 
     override fun isModal() = panel.isOpen
 
+    /**
+     * A section opens when the user moves from one entry of the section list to another. Focus that lands on
+     * the list by itself (when the screen opens, or after a rebuild) must never switch sections.
+     */
+    override fun onFocusMoved(old: View?, new: View?) {
+        if (old == null || new == null) return
+        val from = navViews.indexOf(old)
+        val to = navViews.indexOf(new)
+        if (from >= 0 && to >= 0 && to != sel) select(to)
+    }
+
     override fun onBack(): Boolean {
         if (panel.isOpen) {
             panel.back()
@@ -107,7 +123,7 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
             SettingsState.row = -1
             return rows.getChildAt(r)
         }
-        return null
+        return navViews[sel]
     }
 
     private fun select(i: Int) {
@@ -178,6 +194,7 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
     private fun recreateKeepingPlace() {
         SettingsState.section = sel
         SettingsState.row = opener?.let { rows.indexOfChild(it) } ?: -1
+        AppState.restoreSection = 5
         act.recreate()
     }
 
@@ -316,11 +333,22 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
     private fun storage() {
         heading("Permission")
         val granted = act.hasStoragePermission()
+        val level = when {
+            act.hasFullAccess() -> "Full access"
+            granted -> "Media access"
+            else -> "Not granted"
+        }
         note(
-            if (granted) "File access is granted. USB drives and internal storage can be read."
-            else "File access is not granted, so videos and subtitles cannot be found. Duoflix needs \"All files access\"."
+            when {
+                act.hasFullAccess() -> "Full file access is granted. Every video and subtitle file can be read."
+                granted -> "Media access is granted: videos and subtitle files are read through the media library. If some are missing, turn on full access below."
+                else -> "File access is not granted, so videos and subtitles cannot be found."
+            }
         )
-        action("Grant file access", if (granted) "Granted" else "") { act.requestStorage() }
+        action("Allow file access", level) { act.requestStorage() }
+        if (BuildConfig.ALL_FILES) {
+            action("Turn on full file access", if (act.hasFullAccess()) "On" else "") { act.openAllFilesSettings() }
+        }
         action("Open app settings") {
             try {
                 act.startActivity(
@@ -346,7 +374,7 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
 
     private fun about() {
         heading("Duoflix")
-        note("Version 1.7" + if (BuildConfig.ALL_FILES) "" else " (compatible build)")
+        note("Version 1.8" + if (BuildConfig.ALL_FILES) "" else " (compatible build)")
         note("Watch movies with two subtitle languages at once, for example Polish and English, with lines that appear and disappear together.")
         heading("Remote tips")
         note("Player: OK pauses and shows controls. Left/Right scrub. Up/Down move between the seek bar and buttons. Menu opens subtitle settings. Back closes panels, then controls, then the player.")

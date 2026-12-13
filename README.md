@@ -21,6 +21,13 @@ Plays video from a USB stick and draws two subtitle files at once (e.g. Polish +
 - Auto-sync: finds the offset and frame-rate difference between the two files and pairs lines so matching
   dialogue appears and disappears together (SubtitleAligner.kt)
 
+## Version 1.8
+- Asks for storage access with the normal system dialog first ("Allow ... photos and media"). If videos or subtitle
+  files are still missing, Settings > Storage > "Turn on full file access" opens the TV's permission page
+- Buttons and control-bar buttons grow inside their own bounds, so a focused button can no longer be cut off
+- Settings: focus landing on the section list (opening the screen, restarting after a theme change, rebuilding)
+  no longer switches section or jumps to Home; theme changes reopen the same section and setting
+
 ## Version 1.7
 - Two builds are published in the GitHub release:
   - `Duoflix.apk` targets current Android; it needs "All files access" (TV: Settings > Apps > See all apps >

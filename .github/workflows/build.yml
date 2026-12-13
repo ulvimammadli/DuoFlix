@@ -17,15 +17,26 @@ jobs:
       - uses: gradle/actions/setup-gradle@v3
         with:
           gradle-version: 8.7
-      - name: Build debug APK
-        run: gradle assembleDebug --no-daemon --stacktrace
+      - name: Build both APKs
+        run: gradle assembleModernDebug assembleCompatDebug --no-daemon --stacktrace
+      - name: Collect APKs
+        run: |
+          mkdir -p out
+          cp app/build/outputs/apk/modern/debug/app-modern-debug.apk out/Duoflix.apk
+          cp app/build/outputs/apk/compat/debug/app-compat-debug.apk out/Duoflix-compat.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: DualSubPlayer-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
-      - name: Publish release (stable download link)
+          name: Duoflix-apks
+          path: out/*.apk
+      - name: Remove the old single APK from the release (if present)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release delete-asset latest app-debug.apk -y --repo "${{ github.repository }}" || true
+      - name: Publish release (stable download links)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
           name: Latest build
-          files: app/build/outputs/apk/debug/app-debug.apk
+          files: |
+            out/Duoflix.apk
+            out/Duoflix-compat.apk

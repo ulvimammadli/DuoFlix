@@ -19,6 +19,7 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -58,14 +59,21 @@ class PlayerActivity : Activity() {
     private lateinit var speedBtn: CtlButton
     private lateinit var audioBtn: CtlButton
     private lateinit var subBtn: CtlButton
+    private lateinit var timingBtn: CtlButton
     private lateinit var panel: SidePanel
     private lateinit var spinner: ProgressBar
 
     private val handler = Handler(Looper.getMainLooper())
     private val tracks = arrayOfNulls<List<Cue>>(2)
     private val names = arrayOf("", "")
-    private val offsets = longArrayOf(0L, 0L) // ms; positive = subtitles appear later
+    private val files = arrayOfNulls<File>(2)
+    private val timing = SubTiming()
+    private var subFiles: List<File> = emptyList() // choices for the current video
+    private var probe: AudioProbe? = null
+    private var probePct = 0
+    private var audioInfo = AUDIO_HINT
     private val display = arrayOfNulls<List<Cue>>(2) // aligned versions of tracks (null = use raw)
+    private val paired get() = display[0] != null && display[1] != null
     private var alignInfo = ""
     private var alignJob = 0
     private var previewActive = false
@@ -75,10 +83,12 @@ class PlayerActivity : Activity() {
     private var subUi: SubtitlePanelUi? = null
     private var audioSel = -1
     private var controlsVisible = false
+    private var inFront = false
     private var pendingPos = -1L
     private var playlist: List<File> = emptyList()
     private var plIndex = -1
     private var opener: View? = null
+    private var lastSaved = 0L
 
     private val speeds = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
     private val speedLabels = listOf("0.5x", "0.75x", "Normal", "1.25x", "1.5x", "2x")
@@ -122,9 +132,15 @@ class PlayerActivity : Activity() {
                 previewActive = false
                 subInset = 0
                 subUi = null
-                if (resumeAfterPanel) player.play()
-                layoutSubs(true)
-                showControls(subBtn)
+                panel.backHandler = null
+                if (player.playbackState == Player.STATE_ENDED) {
+                    onEnded()
+                    opener?.requestFocus()
+                } else {
+                    player.playWhenReady = resumeAfterPanel
+                    layoutSubs(true)
+                    showControls(opener)
+                }
             } else {
                 opener?.requestFocus()
                 scheduleHide()
@@ -135,6 +151,10 @@ class PlayerActivity : Activity() {
 
         player = ExoPlayer.Builder(this, DefaultRenderersFactory(this).setEnableDecoderFallback(true)).build()
         pv.player = player
+        // pause when another app takes over the sound
+        player.setAudioAttributes(
+            AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true
+        )
         // embedded subtitles are not drawn; we draw our own two tracks
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
@@ -147,6 +167,7 @@ class PlayerActivity : Activity() {
                 playBtn.setIcon(if (playWhenReady) R.drawable.ic_pause else R.drawable.ic_play)
                 playBtn.setLabel("")
                 if (!playWhenReady && !subPanelOpen) showControls(null)
+                subUi?.updateValues()
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -171,20 +192,44 @@ class PlayerActivity : Activity() {
 
     // ---------- playback of a (new) video ----------
 
+    /** Runs [work] in the background and hands its result to [done], unless the player was closed meanwhile. */
+    private fun <T> background(work: () -> T, done: (T) -> Unit) {
+        Thread {
+            val r = work()
+            runOnUiThread { if (!isDestroyed) done(r) }
+        }.start()
+    }
+
+    /** Lists the folder in the background: a sleeping USB drive can take seconds to answer. */
     private fun buildPlaylist() {
         val dir = File(videoPath).parentFile
-        playlist = dir?.listFiles { f -> f.isFile && Media.isVideo(f) }?.sortedBy { it.name.lowercase() } ?: emptyList()
+        background({
+            val kids = try { dir?.listFiles { f -> Media.isVideo(f) && f.isFile } } catch (e: Exception) { null }
+            kids?.sortedBy { it.name.lowercase() } ?: emptyList()
+        }) {
+            playlist = it
+            updatePlaylistButtons()
+        }
+    }
+
+    private fun updatePlaylistButtons() {
+        plIndex = playlist.indexOfFirst { it.absolutePath == videoPath }
+        prevBtn.visibility = if (plIndex > 0) View.VISIBLE else View.GONE
+        nextBtn.visibility = if (plIndex >= 0 && plIndex < playlist.size - 1) View.VISIBLE else View.GONE
     }
 
     private fun startVideo(path: String, sub1: String?, sub2: String?) {
         videoPath = path
-        plIndex = playlist.indexOfFirst { it.absolutePath == path }
+        stopAudioSync()
+        audioInfo = AUDIO_HINT
+        lastSaved = System.currentTimeMillis()
         tracks[0] = null
         tracks[1] = null
         names[0] = ""
         names[1] = ""
-        offsets[0] = 0L
-        offsets[1] = 0L
+        files[0] = sub1?.let { File(it) }
+        files[1] = sub2?.let { File(it) }
+        timing.restore(prefs.timing(path), files.map { it?.path })
         display[0] = null
         display[1] = null
         alignInfo = "Load two subtitles to enable auto-sync."
@@ -192,9 +237,10 @@ class PlayerActivity : Activity() {
         pendingPos = -1L
         for (v in views) v.visibility = View.GONE
         titleTv.text = Fmt.pretty(File(path).name)
-        prevBtn.visibility = if (plIndex > 0) View.VISIBLE else View.GONE
-        nextBtn.visibility = if (plIndex >= 0 && plIndex < playlist.size - 1) View.VISIBLE else View.GONE
+        updatePlaylistButtons()
         audioBtn.visibility = View.GONE
+        subFiles = emptyList()
+        background({ PlayLauncher.candidates(File(path)) }) { if (path == videoPath) subFiles = it }
 
         player.setMediaItem(MediaItem.fromUri(Uri.fromFile(File(path))), if (prefs.resumeOn()) prefs.resume(path) else 0L)
         player.prepare()
@@ -208,15 +254,25 @@ class PlayerActivity : Activity() {
         if (i !in playlist.indices || i == plIndex) return
         saveResume()
         val f = playlist[i]
-        val saved = prefs.savedSubs(f.absolutePath)
-        val savedA = saved?.first?.let { File(it) }?.takeIf { it.exists() }
-        val savedB = saved?.second?.let { File(it) }?.takeIf { it.exists() }
-        val (s1, s2) = if (savedA != null || savedB != null) Pair(savedA, savedB) else PlayLauncher.guess(this, f)
-        startVideo(f.absolutePath, s1?.absolutePath, s2?.absolutePath)
-        showControls(null)
+        player.pause()
+        plIndex = i // a second press while the subtitles are looked up moves on from here
+        spinner.visibility = View.VISIBLE
+        background({
+            val saved = prefs.savedSubs(f.absolutePath)
+            val savedA = saved?.first?.let { File(it) }?.takeIf { it.exists() }
+            val savedB = saved?.second?.let { File(it) }?.takeIf { it.exists() }
+            if (savedA != null || savedB != null) Pair(savedA, savedB) else PlayLauncher.guess(this, f)
+        }) { (s1, s2) ->
+            if (plIndex == i) {
+                startVideo(f.absolutePath, s1?.absolutePath, s2?.absolutePath)
+                if (!inFront) player.pause()
+                showControls(null)
+            }
+        }
     }
 
     private fun onEnded() {
+        if (subPanelOpen) return // continues when the panel is closed
         saveResume()
         if (prefs.autoNext() && plIndex >= 0 && plIndex < playlist.size - 1) playIndex(plIndex + 1) else showControls(null)
     }
@@ -225,7 +281,7 @@ class PlayerActivity : Activity() {
         player.playWhenReady = !player.playWhenReady
     }
 
-    // ---------- subtitles (unchanged logic) ----------
+    // ---------- subtitles ----------
 
     private fun makeSubView() = TextView(this).apply {
         gravity = Gravity.CENTER
@@ -240,9 +296,10 @@ class PlayerActivity : Activity() {
         Thread {
             val cues = try { SubtitleParser.load(File(path)) } catch (e: Exception) { null }
             runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
                 if (cues.isNullOrEmpty()) {
                     Toast.makeText(this, "Could not read subtitles: ${File(path).name}", Toast.LENGTH_LONG).show()
-                } else if (File(path).name == names[i]) {
+                } else if (File(path) == files[i]) {
                     tracks[i] = cues
                     tryAlign()
                 }
@@ -305,9 +362,10 @@ class PlayerActivity : Activity() {
             val v = views[i]
             if (v.visibility != View.VISIBLE) continue
             val lp = v.layoutParams as FrameLayout.LayoutParams
-            if (lp.leftMargin != side || lp.rightMargin != side + subInset) {
+            // centered views move by the full difference between their margins: half the inset centers them beside the panel
+            if (lp.leftMargin != side || lp.rightMargin != side + subInset / 2) {
                 lp.leftMargin = side
-                lp.rightMargin = side + subInset
+                lp.rightMargin = side + subInset / 2
                 v.layoutParams = lp
             }
             v.maxWidth = availW
@@ -403,6 +461,7 @@ class PlayerActivity : Activity() {
         speedBtn = CtlButton(this, R.drawable.ic_speed, "Speed")
         audioBtn = CtlButton(this, R.drawable.ic_audio, "Audio")
         subBtn = CtlButton(this, R.drawable.ic_subtitles, "Subtitles")
+        timingBtn = CtlButton(this, R.drawable.ic_timing, "Timing")
 
         seek.baseStep = seekMs()
         rewBtn.setBadge(prefs.seekStep().toString())
@@ -414,13 +473,14 @@ class PlayerActivity : Activity() {
         nextBtn.setOnClickListener { playIndex(plIndex + 1) }
         speedBtn.setOnClickListener { openSpeedPanel(speedBtn) }
         audioBtn.setOnClickListener { openAudioPanel(audioBtn) }
-        subBtn.setOnClickListener { openSubtitlePanel() }
+        subBtn.setOnClickListener { openSubtitlePanel(subBtn) }
+        timingBtn.setOnClickListener { openSubtitlePanel(timingBtn, SubtitlePanelUi.TIMING) }
 
-        fun gap(b: View) = LinearLayout.LayoutParams(wrap, wrap).apply { rightMargin = dp(16) }
+        fun gap(b: View) = LinearLayout.LayoutParams(wrap, wrap).apply { rightMargin = dp(12) }
         for (b in listOf(playBtn, rewBtn, fwdBtn, prevBtn, nextBtn)) btnRow.addView(b, gap(b))
         btnRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-        for (b in listOf(speedBtn, audioBtn, subBtn)) {
-            btnRow.addView(b, LinearLayout.LayoutParams(wrap, wrap).apply { leftMargin = dp(16) })
+        for (b in listOf(speedBtn, audioBtn, timingBtn, subBtn)) {
+            btnRow.addView(b, LinearLayout.LayoutParams(wrap, wrap).apply { leftMargin = dp(12) })
         }
         bottom.addView(btnRow, LinearLayout.LayoutParams(match, wrap))
         controls.addView(bottom, FrameLayout.LayoutParams(match, wrap, Gravity.BOTTOM))
@@ -481,15 +541,20 @@ class PlayerActivity : Activity() {
         val dur = if (d != C.TIME_UNSET && d > 0) d else 0L
         val pos = if (pendingPos >= 0) pendingPos else player.currentPosition.coerceAtLeast(0L)
         seek.set(pos, dur)
-        elapsedTv.text = fmt(pos)
-        remainingTv.text = if (dur > 0) "-" + fmt((dur - pos).coerceAtLeast(0L)) else ""
+        setText(elapsedTv, fmt(pos))
+        setText(remainingTv, if (dur > 0) "-" + fmt((dur - pos).coerceAtLeast(0L)) else "")
         if (dur > 0) {
             val speed = player.playbackParameters.speed
             val end = System.currentTimeMillis() + ((dur - pos) / speed).toLong()
-            endsTv.text = "Ends at " + DateFormat.getTimeFormat(this).format(Date(end))
+            setText(endsTv, "Ends at " + DateFormat.getTimeFormat(this).format(Date(end)))
         } else {
-            endsTv.text = ""
+            setText(endsTv, "")
         }
+    }
+
+    /** Setting a text lays the whole overlay out again, so only do it when it changed. */
+    private fun setText(tv: TextView, s: String) {
+        if (tv.text.toString() != s) tv.text = s
     }
 
     private val commitSeek = Runnable {
@@ -583,8 +648,9 @@ class PlayerActivity : Activity() {
             for (i in 0..1) {
                 val v = views[i]
                 val cues = display[i] ?: tracks[i]
-                val cue = if (cues != null && prefs.enabled(i)) SubtitleParser.cueAt(cues, pos - offsets[i]) else null
-                val text: String? = cue?.text ?: if (previewActive && prefs.enabled(i)) preview[i] else null
+                val on = prefs.enabled(i)
+                val cue = if (cues != null && on) SubtitleParser.cueAt(cues, timing.cueTime(i, pos, paired)) else null
+                val text: String? = cue?.text ?: if (previewActive && on) preview[i] else null
                 if (text == null) {
                     if (v.visibility != View.GONE) { v.visibility = View.GONE; changed = true }
                 } else {
@@ -594,7 +660,9 @@ class PlayerActivity : Activity() {
             }
             if (changed) layoutSubs(false)
             updateControls()
-            handler.postDelayed(this, 100)
+            // keep the place even if the TV is switched off at the wall
+            if (player.isPlaying && System.currentTimeMillis() - lastSaved > 30_000) saveResume()
+            handler.postDelayed(this, 50)
         }
     }
 
@@ -607,11 +675,13 @@ class PlayerActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        inFront = true
         handler.post(ticker)
     }
 
     override fun onPause() {
         super.onPause()
+        inFront = false
         handler.removeCallbacks(ticker)
         if (::player.isInitialized) {
             saveResume()
@@ -621,10 +691,13 @@ class PlayerActivity : Activity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        probe?.cancelled = true
+        handler.removeCallbacksAndMessages(null)
         if (::player.isInitialized) player.release()
     }
 
     private fun saveResume() {
+        lastSaved = System.currentTimeMillis()
         val d = player.duration
         val p = if (pendingPos >= 0) pendingPos else player.currentPosition
         prefs.setResume(videoPath, if (d != C.TIME_UNSET && p > d - 30_000) 0L else p)
@@ -640,7 +713,14 @@ class PlayerActivity : Activity() {
         val down = e.action == KeyEvent.ACTION_DOWN
         val rep = e.repeatCount
 
-        if (panel.isOpen) return super.dispatchKeyEvent(e)
+        if (panel.isOpen) {
+            if (subPanelOpen && code in PLAY_KEYS) {
+                val same = code == if (player.playWhenReady) KeyEvent.KEYCODE_MEDIA_PLAY else KeyEvent.KEYCODE_MEDIA_PAUSE
+                if (down && rep == 0 && !same) subHost.togglePlaying()
+                return true
+            }
+            return super.dispatchKeyEvent(e)
+        }
 
         // media keys work everywhere
         when (code) {
@@ -654,7 +734,7 @@ class PlayerActivity : Activity() {
             KeyEvent.KEYCODE_MEDIA_REWIND -> { if (down) { showControls(null); scrub(-seekMs()) }; return true }
             KeyEvent.KEYCODE_MEDIA_NEXT -> { if (down && rep == 0) playIndex(plIndex + 1); return true }
             KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { if (down && rep == 0) playIndex(plIndex - 1); return true }
-            KeyEvent.KEYCODE_MENU -> { if (down && rep == 0) openSubtitlePanel(); return true }
+            KeyEvent.KEYCODE_MENU -> { if (down && rep == 0) openSubtitlePanel(subBtn); return true }
         }
 
         val dpad = code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER ||
@@ -692,19 +772,62 @@ class PlayerActivity : Activity() {
     private val subHost = object : SubHost {
         override val prefs: Prefs get() = this@PlayerActivity.prefs
         override fun trackName(i: Int) = names[i]
-        override fun offset(i: Int) = offsets[i]
-        override fun setOffset(i: Int, ms: Long) { offsets[i] = ms }
+        override fun trackFile(i: Int) = files[i]
+        override fun fileLabel(f: File) = PlayLauncher.label(File(videoPath), f)
+        override val timing: SubTiming get() = this@PlayerActivity.timing
 
-        override fun subtitleFiles(): List<File> {
-            return PlayLauncher.candidates(File(videoPath))
+        override fun timingChanged() {
+            saveTiming()
+            subUi?.updateValues()
         }
 
+        override fun resetTiming() {
+            stopAudioSync()
+            audioInfo = AUDIO_HINT
+            timing.reset()
+            saveTiming()
+            tryAlign()
+        }
+
+        override fun onTimingTab(open: Boolean) {
+            // no sample text here: it would look like a line that is on screen at the wrong time
+            previewActive = !open
+            player.playWhenReady = open && resumeAfterPanel
+        }
+
+        override fun playing() = player.playWhenReady
+
+        override fun togglePlaying() {
+            resumeAfterPanel = !player.playWhenReady
+            player.playWhenReady = resumeAfterPanel
+        }
+
+        override fun syncToAudio() {
+            if (probe != null) {
+                stopAudioSync()
+                audioInfo = "Cancelled."
+            } else {
+                startAudioSync()
+            }
+            subUi?.updateValues()
+        }
+
+        override fun audioSyncValue() = if (probe != null) "$probePct%  ·  Cancel" else "Start"
+        override fun audioStatus() = audioInfo
+
+        override fun subtitleFiles() = subFiles
+
         override fun setTrackFile(i: Int, f: File?) {
+            if (f == files[i]) return
+            stopAudioSync()
+            audioInfo = AUDIO_HINT
             tracks[i] = null
             display[0] = null
             display[1] = null
-            offsets[i] = 0L
+            files[i] = f
             names[i] = f?.name ?: ""
+            timing.fileChanged(i, tracks[1 - i] != null)
+            saveSubs()
             if (f != null) loadSub(i, f.absolutePath) else tryAlign()
         }
 
@@ -715,8 +838,13 @@ class PlayerActivity : Activity() {
         override fun swapTracks() {
             val t = tracks[0]; tracks[0] = tracks[1]; tracks[1] = t
             val n = names[0]; names[0] = names[1]; names[1] = n
-            val o = offsets[0]; offsets[0] = offsets[1]; offsets[1] = o
-            tryAlign()
+            files.reverse()
+            display.reverse()
+            timing.swap()
+            stopAudioSync()
+            saveSubs()
+            // an alignment still being computed was for the old order
+            if (!paired) tryAlign()
         }
 
         override fun resetStyle() {
@@ -727,28 +855,126 @@ class PlayerActivity : Activity() {
         override fun changed() = applyStyle()
     }
 
-    private fun openSubtitlePanel() {
-        if (panel.isOpen) return
+    private fun saveTiming() =
+        prefs.setTiming(videoPath, if (timing.isDefault) null else timing.encode(files.map { it?.path }))
+
+    /** Remembers the subtitle files picked in the player, and the timing that goes with them. */
+    private fun saveSubs() {
+        prefs.setSavedSubs(videoPath, files[0]?.path, files[1]?.path)
+        saveTiming()
+    }
+
+    private fun openSubtitlePanel(from: View, tab: Int = 0) {
+        if (subPanelOpen || panel.isOpen) return
         subPanelOpen = true
         resumeAfterPanel = player.playWhenReady
         player.pause()
         hideControls()
-        previewActive = true
         subInset = dp(480)
-        opener = subBtn
-        val ui = SubtitlePanelUi(this, subHost)
+        opener = from
+        val ui = SubtitlePanelUi(this, subHost, tab)
         subUi = ui
         panel.show("", ui.root, ui.firstFocus(), 470, 0x22000000)
         panel.backHandler = { ui.back() }
         layoutSubs(true)
     }
 
+    // ---------- matching the subtitles to the sound ----------
+
+    private fun stopAudioSync() {
+        probe?.cancelled = true
+        probe = null
+    }
+
+    /**
+     * Listens to parts of the film in the background and shifts the subtitles to where people speak.
+     * Playback goes on meanwhile.
+     */
+    private fun startAudioSync() {
+        val dur = player.duration
+        // While their lines are paired both subtitles share one clock, so one result fits both.
+        val both = paired
+        val cues = List(2) { display[it] ?: tracks[it] }
+        val ref = timing.ref
+        if (dur == C.TIME_UNSET || dur <= 0 || cues.all { it == null }) {
+            audioInfo = if (cues.all { it == null }) "Choose a subtitle file first." else "The video is still loading."
+            return
+        }
+        val job = AudioProbe(videoPath)
+        probe = job
+        probePct = 0
+        audioInfo = "Listening to the film. This can take a minute or two."
+        Thread {
+            var error = "The audio could not be analyzed."
+            val found = try {
+                val windows = job.run(dur) { pct ->
+                    runOnUiThread {
+                        if (probe === job && pct != probePct) {
+                            probePct = pct
+                            subUi?.updateValues()
+                        }
+                    }
+                }
+                if (job.cancelled) null else cues.map { c -> c?.let { SpeechSync.match(it, windows) } }
+            } catch (e: AudioProbe.ProbeException) {
+                error = e.message ?: error
+                null
+            } catch (e: Exception) {
+                null
+            }
+            runOnUiThread {
+                if (probe !== job || isDestroyed) return@runOnUiThread
+                probe = null
+                audioInfo = if (found == null) error else applyAudioSync(found, both, ref)
+                subUi?.updateValues()
+                if (!subPanelOpen) Toast.makeText(this, audioInfo, Toast.LENGTH_LONG).show()
+            }
+        }.start()
+    }
+
+    /** Applies the matches and returns the text that tells the user what happened. */
+    private fun applyAudioSync(found: List<SpeechSync.Match?>, both: Boolean, ref: Int): String {
+        if (both != paired || ref != timing.ref) return "The subtitles changed meanwhile. Start again."
+        val good = found.map { m -> m?.takeIf { it.confident } }
+        val unsure = "No clear match with the sound, so nothing was changed. Use the rows above to adjust by hand."
+        fun describe(f: TimeFix) = SubtitlePanelUi.seconds(f.offsetMs) +
+            if (f.scale != 1.0) " and frame rate corrected" else ""
+        val text: String
+        if (both) {
+            val best = good.filterNotNull().maxByOrNull { it.score } ?: return unsure
+            timing.fix[ref] = best.fix
+            timing.resetManual()
+            text = "Matched to the sound: both ${describe(best.fix)}"
+        } else {
+            if (good.all { it == null }) return unsure
+            // the shared shift has to go; keep its effect for a subtitle that could not be matched
+            for (i in 0..1) timing.own[i] = if (good[i] != null) 0L else timing.manual(i)
+            timing.shared = 0L
+            val parts = ArrayList<String>()
+            for (i in 0..1) {
+                val name = if (i == 0) "primary" else "secondary"
+                val m = good[i]
+                if (m != null) {
+                    timing.fix[i] = m.fix
+                    parts.add("$name ${describe(m.fix)}")
+                } else if (tracks[i] != null) {
+                    parts.add("$name unchanged (no clear match)")
+                }
+            }
+            text = "Matched to the sound: " + parts.joinToString(", ")
+        }
+        saveTiming()
+        return "$text. Fine-tune with the rows above."
+    }
+
     /** (Re)computes the line-by-line alignment of the two subtitle files in the background. */
     private fun tryAlign() {
         display[0] = null
         display[1] = null
-        val a = tracks[0]
-        val b = tracks[1]
+        // the file whose clock is trusted stays as it is, the other one is moved onto it
+        val ref = timing.ref
+        val a = tracks[ref]
+        val b = tracks[1 - ref]
         alignJob++
         val job = alignJob
         when {
@@ -761,16 +987,23 @@ class PlayerActivity : Activity() {
                     runOnUiThread {
                         if (job == alignJob) {
                             if (r != null && r.aligned) {
-                                display[0] = r.a
-                                display[1] = r.b
+                                display[ref] = r.a
+                                display[1 - ref] = r.b
                             }
                             alignInfo = r?.summary ?: "Alignment failed. The files are shown independently."
-                            subUi?.updateStatus()
+                            subUi?.updateValues()
                         }
                     }
                 }.start()
             }
         }
-        subUi?.updateStatus()
+        subUi?.updateValues()
+    }
+
+    private companion object {
+        const val AUDIO_HINT = "Finds the right timing by listening for speech in the film. Any audio language works."
+        val PLAY_KEYS = setOf(
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE
+        )
     }
 }

@@ -15,9 +15,21 @@ import java.util.Locale
 interface SubHost {
     val prefs: Prefs
     fun trackName(i: Int): String
-    fun offset(i: Int): Long
-    fun setOffset(i: Int, ms: Long)
+    fun trackFile(i: Int): File?
+    fun fileLabel(f: File): String
+    val timing: SubTiming
+    /** [timing] was changed by the user: save it and update the screen. */
+    fun timingChanged()
+    fun resetTiming()
     fun subtitleFiles(): List<File>
+    /** The Timing tab was opened or left; the video can keep playing while it is open. */
+    fun onTimingTab(open: Boolean)
+    fun playing(): Boolean
+    fun togglePlaying()
+    /** Matches the subtitles to the film's sound, or cancels that when it is already running. */
+    fun syncToAudio()
+    fun audioSyncValue(): String
+    fun audioStatus(): String
     fun setTrackFile(i: Int, f: File?)
     fun alignStatus(): String
     fun setAutoSync(on: Boolean)
@@ -101,19 +113,29 @@ class StepRow(
 }
 
 /**
- * Netflix-style subtitle panel: Primary / Secondary / Sync tabs.
+ * Netflix-style subtitle panel: Primary / Secondary / Timing / More tabs.
  * Every change is applied immediately, so the preview behind the panel updates live.
  */
-class SubtitlePanelUi(private val ctx: Context, private val host: SubHost) {
+class SubtitlePanelUi(private val ctx: Context, private val host: SubHost, startTab: Int = 0) {
+    companion object {
+        const val TIMING = 2
+        private val STEPS = listOf(100, 250, 500, 1000)
+
+        fun seconds(ms: Long): String =
+            if (ms == 0L) "0 s"
+            else String.format(Locale.US, if (ms % 100 == 0L) "%+.1f s" else "%+.2f s", ms / 1000.0)
+    }
+
     val root = LinearLayout(ctx)
 
     private val tabViews = ArrayList<TextView>()
     private val chips = ArrayList<Chip>()
     private val rows = LinearLayout(ctx)
-    private var tab = 0
+    private var tab = startTab
     private var chooserFor = -1
     private var focusedTab = -1
-    private var statusTv: TextView? = null
+    private var building = false
+    private val refreshers = ArrayList<() -> Unit>()
 
     init {
         root.orientation = LinearLayout.VERTICAL
@@ -124,12 +146,12 @@ class SubtitlePanelUi(private val ctx: Context, private val host: SubHost) {
         val tabRow = LinearLayout(ctx)
         tabRow.orientation = LinearLayout.HORIZONTAL
         tabRow.setPadding(0, 0, 0, ctx.dp(14))
-        val names = listOf("Primary", "Secondary", "Sync")
+        val names = listOf("Primary", "Secondary", "Timing", "More")
         for ((i, n) in names.withIndex()) {
             val t = Ui.label(ctx, n, 17f, Ui.TEXT2, Ui.medium)
             t.id = View.generateViewId()
             t.gravity = Gravity.CENTER
-            t.setPadding(ctx.dp(18), ctx.dp(10), ctx.dp(18), ctx.dp(10))
+            t.setPadding(ctx.dp(14), ctx.dp(10), ctx.dp(14), ctx.dp(10))
             t.isFocusable = true
             t.isClickable = true
             val chip = Chip(t, ctx.dp(30).toFloat())
@@ -137,24 +159,23 @@ class SubtitlePanelUi(private val ctx: Context, private val host: SubHost) {
             t.setOnFocusChangeListener { _, f ->
                 focusedTab = if (f) i else if (focusedTab == i) -1 else focusedTab
                 chip.focus(f)
-                if (f && tab != i) select(i) else styleTabs()
+                if (f && tab != i && !building) select(i) else styleTabs()
             }
             tabViews.add(t)
-            tabRow.addView(t, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { rightMargin = ctx.dp(8) })
+            tabRow.addView(t, LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP).apply { rightMargin = ctx.dp(4) })
         }
         root.addView(tabRow)
         root.addView(rows, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
         rebuild()
+        host.onTimingTab(tab == TIMING)
     }
 
     /** The row to focus when the panel opens. */
     fun firstFocus(): View? = rows.getChildAt(0)
 
-    fun refresh() = rebuild()
-
-    /** Updates the alignment status text without rebuilding (keeps focus where it is). */
-    fun updateStatus() {
-        statusTv?.text = host.alignStatus()
+    /** Updates all shown values and status texts without rebuilding (keeps focus where it is). */
+    fun updateValues() {
+        for (r in refreshers) r()
     }
 
     /** Handles Back inside the panel; returns true when it only went up one level. */
@@ -170,13 +191,15 @@ class SubtitlePanelUi(private val ctx: Context, private val host: SubHost) {
     }
 
     private fun select(i: Int) {
+        val wasTiming = tab == TIMING
         tab = i
         chooserFor = -1
         rebuild()
+        if (wasTiming != (tab == TIMING)) host.onTimingTab(tab == TIMING)
     }
 
     private fun styleTabs() {
-        val trackColors = listOf(COLORS[host.prefs.color(0)].second, COLORS[host.prefs.color(1)].second, Ui.TEXT)
+        val trackColors = listOf(COLORS[host.prefs.color(0)].second, COLORS[host.prefs.color(1)].second, Ui.TEXT, Ui.TEXT)
         for ((i, c) in chips.withIndex()) {
             c.selected = tab == i
             c.selectedText = trackColors[i]
@@ -185,15 +208,21 @@ class SubtitlePanelUi(private val ctx: Context, private val host: SubHost) {
     }
 
     private fun rebuild() {
+        // Removing the focused row makes Android focus the first tab, which would switch to it:
+        // hand the focus to the current tab first and ignore focus changes meanwhile.
+        building = true
+        if (rows.hasFocus()) tabViews[tab].requestFocus()
         rows.removeAllViews()
+        building = false
         rows.alpha = 0f
         rows.translationY = ctx.dp(10).toFloat()
         rows.animate().alpha(1f).translationY(0f).setStartDelay(0).setDuration(220).setInterpolator(Ui.EASE).start()
-        statusTv = null
+        refreshers.clear()
         when {
             chooserFor >= 0 -> buildChooser(chooserFor)
             tab < 2 -> buildTrack(tab)
-            else -> buildSync()
+            tab == TIMING -> buildTiming()
+            else -> buildMore()
         }
         styleTabs()
         val first = rows.getChildAt(0)
@@ -205,7 +234,7 @@ class SubtitlePanelUi(private val ctx: Context, private val host: SubHost) {
     }
 
     private fun add(v: View) {
-        rows.addView(v, LinearLayout.LayoutParams(Ui.MATCH, ctx.dp(56)).apply { bottomMargin = ctx.dp(4) })
+        rows.addView(v, LinearLayout.LayoutParams(Ui.MATCH, ctx.dp(52)).apply { bottomMargin = ctx.dp(4) })
     }
 
     private fun row(
@@ -219,6 +248,7 @@ class SubtitlePanelUi(private val ctx: Context, private val host: SubHost) {
         val r = StepRow(ctx, label, arrows)
         fun refreshValue() = r.setValue(value(), dotColor?.invoke())
         refreshValue()
+        refreshers.add { refreshValue() }
         r.onStep = onStep?.let { step -> { d: Int, rep: Int -> step(d, rep); refreshValue(); host.changed(); styleTabs() } }
         r.onOk = onOk?.let { ok -> { ok(); refreshValue(); host.changed(); styleTabs() } }
         add(r)
@@ -258,21 +288,13 @@ class SubtitlePanelUi(private val ctx: Context, private val host: SubHost) {
             p.setYpos(i, (p.ypos(i) + d * step).coerceIn(0, 100))
         })
 
-        row("Timing", { String.format(Locale.US, "%+.1f s", host.offset(i) / 1000.0) }, onStep = { d, rep ->
-            val step = when {
-                rep >= 8 -> 1000L
-                rep >= 3 -> 500L
-                else -> 100L
-            }
-            host.setOffset(i, host.offset(i) + d * step)
-        }, onOk = { host.setOffset(i, 0L) })
+        shiftRow("Timing", { host.timing.own[i] }, { host.timing.own[i] = it })
     }
 
     private fun buildChooser(i: Int) {
         val files = host.subtitleFiles()
-        val labels = listOf("None") + files.map { it.name }
-        val cur = host.trackName(i)
-        val sel = files.indexOfFirst { it.name == cur }.let { if (it < 0) 0 else it + 1 }
+        val labels = listOf("None") + files.map { host.fileLabel(it) }
+        val sel = files.indexOf(host.trackFile(i)) + 1
         val (col, focus) = choiceRows(ctx, labels, sel) { idx ->
             chooserFor = -1
             host.setTrackFile(i, if (idx == 0) null else files[idx - 1])
@@ -283,21 +305,70 @@ class SubtitlePanelUi(private val ctx: Context, private val host: SubHost) {
         col.post { focus?.requestFocus() }
     }
 
-    private fun buildSync() {
+    /** Left/Right shift by the chosen step (at least a second per press while held); OK sets it back to 0. */
+    private fun shiftRow(label: String, get: () -> Long, set: (Long) -> Unit) =
+        row(label, { seconds(get()) }, onStep = { d, rep ->
+            val step = host.prefs.timingStep().toLong()
+            set((get() + d * if (rep >= 8) maxOf(step, 1000L) else step).coerceIn(-600_000L, 600_000L))
+            host.timingChanged()
+        }, onOk = {
+            set(0L)
+            host.timingChanged()
+        })
+
+    private fun text(value: () -> String) {
+        val t = Ui.label(ctx, "", 14f, Ui.TEXT2)
+        t.setPadding(ctx.dp(18), ctx.dp(2), ctx.dp(14), ctx.dp(10))
+        t.setLineSpacing(0f, 1.1f)
+        fun refresh() {
+            val s = value()
+            if (t.text.toString() != s) t.text = s
+            t.visibility = if (s.isEmpty()) View.GONE else View.VISIBLE
+        }
+        refresh()
+        refreshers.add { refresh() }
+        rows.addView(t, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
+    }
+
+    private fun buildTiming() {
         val p = host.prefs
-        fun toggleSync() {
+        val t = host.timing
+        shiftRow("Both subtitles", { t.shared }, { t.shared = it })
+        shiftRow("Primary only", { t.own[0] }, { t.own[0] = it })
+        shiftRow("Secondary only", { t.own[1] }, { t.own[1] = it })
+        text {
+            if (t.shared != 0L && (t.own[0] != 0L || t.own[1] != 0L))
+                "In total: primary ${seconds(t.manual(0))}, secondary ${seconds(t.manual(1))}"
+            else "Right (+) shows subtitles later, Left (-) earlier, OK sets 0."
+        }
+
+        row("Step", { String.format(Locale.US, "%s s", p.timingStep() / 1000.0) }, onStep = { d, _ ->
+            val k = STEPS.indexOf(p.timingStep()).let { if (it < 0) 2 else it }
+            p.setTimingStep(STEPS[(k + d).coerceIn(0, STEPS.size - 1)])
+        })
+
+        row("Video", { if (host.playing()) "Playing" else "Paused" },
+            onStep = { _, _ -> host.togglePlaying() }, onOk = { host.togglePlaying() })
+
+        row("Auto-sync to audio", { host.audioSyncValue() }, arrows = false, onOk = { host.syncToAudio() })
+        text { host.audioStatus() }
+
+        fun toggleLines() {
             p.setAutoSync(!p.autoSync())
             host.setAutoSync(p.autoSync())
         }
-        row("Auto-sync lines", { if (p.autoSync()) "On" else "Off" },
-            onStep = { _, _ -> toggleSync() }, onOk = { toggleSync() })
+        row("Match lines to each other", { if (p.autoSync()) "On" else "Off" },
+            onStep = { _, _ -> toggleLines() }, onOk = { toggleLines() })
+        text { host.alignStatus() }
 
-        val status = Ui.label(ctx, host.alignStatus(), 15f, Ui.TEXT2)
-        status.setPadding(ctx.dp(18), ctx.dp(4), ctx.dp(14), ctx.dp(12))
-        status.setLineSpacing(0f, 1.1f)
-        statusTv = status
-        rows.addView(status, LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP))
+        row("Reset timing", { "" }, arrows = false, onOk = {
+            host.resetTiming()
+            updateValues()
+        })
+    }
 
+    private fun buildMore() {
+        val p = host.prefs
         row("If lines overlap", { if (p.sub1Above()) "Primary above" else "Secondary above" },
             onStep = { _, _ -> p.setSub1Above(!p.sub1Above()) }, onOk = { p.setSub1Above(!p.sub1Above()) })
 

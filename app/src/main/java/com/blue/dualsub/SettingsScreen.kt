@@ -276,7 +276,7 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
         note("Used to detect subtitle files automatically, from the file name or (for Polish and English) from the text inside.")
 
         heading("Sync")
-        toggle("Auto-sync lines", { prefs.autoSync() }, { prefs.setAutoSync(it) })
+        toggle("Match lines to each other", { prefs.autoSync() }, { prefs.setAutoSync(it) })
         pick("If lines overlap", listOf("Primary above", "Secondary above"),
             { if (prefs.sub1Above()) 0 else 1 }, { prefs.setSub1Above(it == 0) })
 
@@ -374,9 +374,9 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
 
     private fun about() {
         heading("Duoflix")
-        note("Version 1.8" + if (BuildConfig.ALL_FILES) "" else " (compatible build)")
+        note("Version " + BuildConfig.VERSION_NAME)
         note("Watch movies with two subtitle languages at once, for example Polish and English, with lines that appear and disappear together.")
         heading("Remote tips")
-        note("Player: OK pauses and shows controls. Left/Right scrub. Up/Down move between the seek bar and buttons. Menu opens subtitle settings. Back closes panels, then controls, then the player.")
+        note("Player: OK pauses and shows controls. Left/Right scrub. Up/Down move between the seek bar and buttons. Menu opens subtitle settings; the Timing button shifts one or both subtitles. Back closes panels, then controls, then the player.")
     }
 }

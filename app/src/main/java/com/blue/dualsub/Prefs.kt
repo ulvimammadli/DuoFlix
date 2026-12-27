@@ -123,6 +123,14 @@ class Prefs(context: Context) {
     fun setSavedSubs(path: String, a: String?, b: String?) =
         sp.edit().putString("subs:$path", (a ?: "") + "|" + (b ?: "")).apply()
 
+    /** Subtitle timing corrections for a video, as written by [SubTiming.encode]; null = none. */
+    fun timing(path: String): String? = sp.getString("timing:$path", null)
+    fun setTiming(path: String, v: String?) = sp.edit().putString("timing:$path", v).apply()
+
+    /** How far one press moves subtitles in the Timing tab. */
+    fun timingStep() = sp.getInt("timingstep", 500)
+    fun setTimingStep(ms: Int) = sp.edit().putInt("timingstep", ms).apply()
+
     fun askedRuntime() = sp.getBoolean("asked_runtime", false)
     fun setAskedRuntime(v: Boolean) = sp.edit().putBoolean("asked_runtime", v).apply()
 

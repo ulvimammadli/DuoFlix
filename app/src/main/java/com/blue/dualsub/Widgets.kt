@@ -129,17 +129,24 @@ class VideoCardAdapter(
             h.root.translationY = 0f
         }
         if (!prefs.thumbs()) return
+        var immediate = true // already in memory: no fade, so refreshing the list does not flicker
         Thumbs.load(item, cardW) { bmp ->
             if (h.thumb.tag == item.path) {
                 if (bmp != null) {
-                    h.thumb.alpha = 0f
+                    h.thumb.animate().cancel()
                     h.thumb.setImageBitmap(bmp)
-                    h.thumb.animate().alpha(1f).setDuration(180).start()
+                    if (immediate) {
+                        h.thumb.alpha = 1f
+                    } else {
+                        h.thumb.alpha = 0f
+                        h.thumb.animate().alpha(1f).setDuration(180).start()
+                    }
                     h.placeholder.visibility = View.GONE
                 }
                 bindMeta(h, item)
             }
         }
+        immediate = false
     }
 
     private fun bindMeta(h: VH, item: VideoItem) {

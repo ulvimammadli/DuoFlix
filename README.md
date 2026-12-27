@@ -21,6 +21,20 @@ Plays video from a USB stick and draws two subtitle files at once (e.g. Polish +
 - Auto-sync: finds the offset and frame-rate difference between the two files and pairs lines so matching
   dialogue appears and disappears together (SubtitleAligner.kt)
 
+## Version 1.9
+- Timing button in the player (also a tab in the subtitle panel). The video keeps playing while you adjust:
+  - "Both subtitles" moves the two together; "Primary only" / "Secondary only" move one on top of that
+  - Steps of 0.1, 0.25, 0.5 or 1 s; hold for faster; OK sets a row back to 0
+  - Timing is remembered for each video, together with subtitle files picked while watching
+- Auto-sync to audio: listens for speech in up to 12 minutes of the film and shifts the subtitles to match, including
+  files made for another frame rate (SpeechSync.kt, AudioProbe.kt). Works with any audio language. When the match is
+  not clear it changes nothing. Needs an audio format the TV itself can decode
+- "Match lines to each other" is the former "Auto-sync lines"
+- Fixes: changing settings on the Secondary tab no longer jumps to Primary; the preview is centered beside the panel;
+  files with the same name in different folders can be told apart; player buttons line up
+- Faster: folders and subtitle files are read in the background when a video starts or the next one begins;
+  the player saves its position every 30 seconds
+
 ## Version 1.8
 - Asks for storage access with the normal system dialog first ("Allow ... photos and media"). If videos or subtitle
   files are still missing, Settings > Storage > "Turn on full file access" opens the TV's permission page
@@ -68,6 +82,7 @@ Plays video from a USB stick and draws two subtitle files at once (e.g. Polish +
 - Left / Right: show controls and scrub (hold = faster)
 - Up / Down: show controls, then move between seek bar and buttons
 - Menu: subtitle settings
+- Play/Pause also works while the subtitle panel is open
 - Back: close panel, then hide controls, then leave player
 
 Subtitle formats: .srt and .vtt (UTF-8, Windows-1250 and ISO-8859-2 detected automatically).

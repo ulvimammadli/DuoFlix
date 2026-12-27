@@ -57,8 +57,8 @@ class CtlButton(
         labelTv.gravity = Gravity.CENTER
         labelTv.maxLines = 1
         labelTv.setPadding(0, ctx.dp(8), 0, 0)
-        labelTv.visibility = if (label.isEmpty()) View.GONE else View.VISIBLE
-        addView(labelTv, LayoutParams(ctx.dp(96), Ui.WRAP))
+        addView(labelTv, LayoutParams(Ui.WRAP, Ui.WRAP))
+        setLabel(label)
 
         val fx = Ui.FocusFx { f ->
             fill.grow = f
@@ -82,7 +82,9 @@ class CtlButton(
 
     fun setLabel(s: String) {
         labelTv.text = s
-        labelTv.visibility = if (s.isEmpty()) View.GONE else View.VISIBLE
+        // an empty label still takes its height, so all circles in the bar line up
+        labelTv.visibility = if (s.isEmpty()) View.INVISIBLE else View.VISIBLE
+        labelTv.layoutParams = labelTv.layoutParams.apply { width = if (s.isEmpty()) Ui.WRAP else context.dp(80) }
     }
 }
 
